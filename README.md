@@ -33,7 +33,7 @@ VaultPilot turns an unindexed photo and video collection (whether already on a l
 1. **1-Click GUI (`VaultPilot`)**: Open VaultPilot, pick your **Archive Folder** (plus optional **Backup Drive**), and click **Run Complete 1-Click Autopilot** on tab `0. 1-Click Autopilot`.
 2. **1-Command CLI (`vaultpilot autopilot`)**: Run `vaultpilot autopilot --archive "<folder>" --backup "<backup>" --mode tailscale --yes-system` to inspect drives, auto-install tools/models, start Immich + Tailscale HTTPS, transcribe videos, tag scenes, and verify backups in one shot.
 3. **Name Faces & Search**: Open the Immich Web UI (`http://localhost:2283` or your `https://*.ts.net` URL) to label people in **Explore -> People**, or search instantly inside **4. Search** by year, media type, person, object, OCR text, or speech transcript.
-4. **Cloud AI Bridge (Optional)**: Point an external cloud assistant strictly at `vaultpilot supervisor status` or `vaultpilot supervisor serve` (`127.0.0.1:8765`) for prompt tuning without exposing media paths or personal data.
+4. **Cloud AI Agent Setup & Airgap**: Clone the repo and ask your AI assistant (Antigravity, Claude Code, Codex, or Gemini CLI) to run setup. Built-in [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md), and [GEMINI.md](GEMINI.md) rules enforce a strict privacy boundary (never opening or listing your photos/videos) and restrict monitoring to `vaultpilot supervisor status` or `vaultpilot supervisor serve` (`127.0.0.1:8765`).
 
 ---
 

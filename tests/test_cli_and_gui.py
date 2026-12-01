@@ -75,6 +75,12 @@ def test_cli_autopilot_one_command_and_supervisor_json(tmp_path: Path, capsys) -
     assert cli_main(["--config", str(cfg_path), "setup"]) == 0
     setup_out = json.loads(capsys.readouterr().out)
     assert "tools" in setup_out
+    assert "docker_running" in setup_out
+
+    assert cli_main(["--config", str(cfg_path), "configure", "--archive", str(archive), "--mode", "tailscale"]) == 0
+    cfg_out = json.loads(capsys.readouterr().out)
+    assert cfg_out["ok"] is True
+    assert cfg_out["immich_access_mode"] == "tailscale"
 
     assert cli_main(["--config", str(cfg_path), "supervisor", "status"]) == 0
     sup_out = json.loads(capsys.readouterr().out)

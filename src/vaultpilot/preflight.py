@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from vaultpilot.ai_ops import ensure_ollama_model, ensure_ollama_running, ensure_whisper_model, list_ollama_models
 from vaultpilot.config import AppConfig
+from vaultpilot.immich import check_docker_running, get_tailscale_status
 from vaultpilot.tools import build_tool_env, resolve_tool
 
 _LOGGER = logging.getLogger(__name__)
@@ -129,6 +130,8 @@ def inspect_tools(
     ollama_running, installed_models = list_ollama_models(ollama_url)
     norm_target = target_vlm if ":" in target_vlm else f"{target_vlm}:latest"
     vlm_ready = any(m == target_vlm or m == norm_target for m in installed_models)
+    docker_running = check_docker_running() if tools.get("docker", {}).get("present") else False
+    tailscale_status = get_tailscale_status() if include_tailscale else {}
 
     return {
         "platform": os_name,
@@ -137,6 +140,8 @@ def inspect_tools(
         "recommended": recommend_models(vram_gb),
         "tools": tools,
         "optional_tools": {"jpegtran": resolve_tool("jpegtran") is not None},
+        "docker_running": docker_running,
+        "tailscale_status": tailscale_status,
         "ollama_running": ollama_running,
         "ollama_models": installed_models,
         "vlm_model_ready": vlm_ready,
@@ -185,8 +190,9 @@ def _whisper_install_cmd() -> list[str] | None:
         if uv_bin:
             return [uv_bin, "tool", "install", "openai-whisper"]
         return None
-    if shutil.which("uv"):
-        return [sys.executable, "-m", "pip", "install", "faster-whisper>=1.1.0"]
+    uv_bin = resolve_tool("uv")
+    if uv_bin:
+        return [uv_bin, "pip", "install", "--python", sys.executable, "faster-whisper>=1.1.0"]
     return [sys.executable, "-m", "pip", "install", "faster-whisper>=1.1.0"]
 
 
@@ -285,12 +291,29 @@ def run_auto_setup(
         ollama_url=cfg.ollama_url,
         target_vlm=cfg.vlm_model,
     )
-    all_tools_ok = all(item.get("ok") or item.get("message", "").startswith("User confirmation") for item in install_results)
+    action_required: list[str] = []
+    if any(not item.get("ok") and "User confirmation required" in str(item.get("message", "")) for item in install_results):
+        action_required.append("Re-run with --yes-system (or approve system installs in GUI) to finish OS tool setup.")
+    if final_report.get("tools", {}).get("docker", {}).get("present") and not final_report.get("docker_running"):
+        action_required.append("Docker is installed, but the daemon is offline; start Docker Desktop or the Docker service.")
+    ts_state = final_report.get("tailscale_status", {})
+    if include_ts and ts_state.get("installed") and not ts_state.get("running"):
+        auth_url = str(ts_state.get("auth_url", "")).strip()
+        ts_hint = f"Sign in to Tailscale: {auth_url}" if auth_url else "Sign in to Tailscale (run `tailscale up`)."
+        action_required.append(ts_hint)
+
+    missing_tools = [name for name, meta in final_report.get("tools", {}).items() if not meta.get("present")]
+    if missing_tools:
+        action_required.append(f"Missing prerequisites after setup: {', '.join(missing_tools)}.")
+    whisper_ok = True if not cfg.enable_whisper else bool(whisper_pull.get("ok"))
     return {
-        "ok": all_tools_ok and bool(vlm_pull.get("ok")),
+        "ok": (not missing_tools) and bool(vlm_pull.get("ok")) and whisper_ok,
         "install_results": install_results,
         "ollama": ollama_state,
         "vlm_model": vlm_pull,
         "whisper_model": whisper_pull,
+        "docker_running": bool(final_report.get("docker_running")),
+        "tailscale_status": ts_state,
+        "action_required": action_required,
         "preflight": final_report,
     }

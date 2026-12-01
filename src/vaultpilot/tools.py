@@ -9,6 +9,8 @@ def _windows_candidate_dirs() -> list[Path]:
     dirs: list[Path] = []
     specs = (
         ("LOCALAPPDATA", ("Programs", "Ollama")),
+        ("LOCALAPPDATA", ("Microsoft", "WinGet", "Links")),
+        ("LOCALAPPDATA", ("Microsoft", "WindowsApps")),
         ("ProgramFiles", ("Docker", "Docker", "resources", "bin")),
         ("ProgramFiles", ("Tailscale",)),
         ("ProgramFiles(x86)", ("Tailscale",)),

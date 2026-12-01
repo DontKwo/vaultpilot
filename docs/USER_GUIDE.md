@@ -2,13 +2,18 @@
 
 VaultPilot orchestrates a local media archive workflow without uploading photos, videos, or audio transcripts to cloud AI servers.
 
-## 0. One-Command CLI or One-Click GUI Autopilot
+## 0. One-Command CLI, Fresh-PC Agent Setup, or GUI Autopilot
 - **Desktop GUI**: Open VaultPilot, select your **Archive Folder** on tab **0. 1-Click Autopilot** (and optional **Backup Drive**), and click **Run Complete 1-Click Autopilot**.
+- **Fresh-PC Prerequisite Setup Only**:
+  ```bash
+  uv sync --no-dev
+  uv run vaultpilot setup --auto --yes-system --apply-recommended
+  ```
 - **Single CLI Command**:
   ```bash
-  vaultpilot autopilot --archive "media-archive" --backup "backup-archive" --mode tailscale --yes-system --verify-backup
+  vaultpilot autopilot --archive "media-archive" --backup "backup-archive" --mode tailscale --yes-system --verify-backup --redacted
   ```
-- Everything runs sequentially in one flow: drive health check, prerequisite + model downloads, Immich + Tailscale HTTPS setup, incremental audit/date/duplicate/Whisper/VLM/XMP enrichment, and optional SHA-256 verified backup mirroring.
+- Everything runs sequentially in one flow: drive health check, prerequisite + model downloads, Immich + Tailscale HTTPS setup, incremental audit/date/duplicate/Whisper/VLM/XMP enrichment, and optional SHA-256 verified backup mirroring. Pass `--redacted` when delegating execution to a cloud AI assistant so mismatch filenames stay private.
 
 ## 1. Setup & Source Modes
 - **Local Folder / External Drive**: Point directly to an existing photo/video directory (skips `rclone` completely).

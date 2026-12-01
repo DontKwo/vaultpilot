@@ -5,7 +5,13 @@ from typing import Any, Callable
 from vaultpilot.ai_ops import run_rclone_pull, run_stage3_whisper, run_stage4_vlm
 from vaultpilot.config import AppConfig
 from vaultpilot.db import ArchiveDatabase
-from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, start_immich_stack
+from vaultpilot.immich import (
+    enable_tailscale_serve,
+    fetch_people_from_immich_docker,
+    generate_immich_files,
+    get_tailscale_status,
+    start_immich_stack,
+)
 from vaultpilot.media_ops import run_stage0_audit, run_stage1_dates, run_stage2_dupes, run_stage5_xmp_and_fts
 from vaultpilot.preflight import apply_recommended_models, inspect_tools, run_auto_setup
 from vaultpilot.storage import evaluate_drive_health, mirror_archive_backup
@@ -89,6 +95,7 @@ def run_autopilot(
     include_backup: bool = False,
     verify_backup: bool = True,
     apply_hardware_defaults: bool = False,
+    redacted: bool = False,
     on_event: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     # Run the entire VaultPilot workflow end-to-end from setup and Immich to enrichment and backup.
@@ -102,7 +109,7 @@ def run_autopilot(
     if apply_hardware_defaults:
         apply_recommended_models(cfg)
 
-    report: dict[str, Any] = {"ok": True, "urls": {}}
+    report: dict[str, Any] = {"ok": True, "urls": {}, "action_required": []}
 
     emit("Step 1/5: Inspecting drive health and available capacity...")
     storage_health = evaluate_drive_health(cfg.archive_dir, immich_dir=str(cfg.resolved_immich_dir()))
@@ -113,6 +120,10 @@ def run_autopilot(
     emit("Step 2/5: Installing prerequisites, starting Ollama, and preparing AI models...")
     setup_res = run_auto_setup(cfg, confirmed_system=confirmed_system, on_progress=emit)
     report["setup"] = setup_res
+    if not setup_res.get("ok"):
+        report["ok"] = False
+    for action in setup_res.get("action_required", []):
+        report["action_required"].append(action)
 
     if include_immich:
         emit("Step 3/5: Generating Immich compose (:ro mount) and starting local containers...")
@@ -128,6 +139,8 @@ def run_autopilot(
         )
         stack = start_immich_stack(cfg.resolved_immich_dir())
         report["immich"] = {"files": files, "stack": stack}
+        if not stack.get("ok"):
+            report["ok"] = False
         if stack.get("url"):
             report["urls"]["local_immich"] = str(stack["url"])
         if cfg.immich_access_mode == "tailscale":
@@ -137,7 +150,10 @@ def run_autopilot(
                 report["urls"]["tailscale"] = str(ts["tailnet_url"])
 
     emit("Step 4/5: Running sequential local AI enrichment pipeline...")
-    report["pipeline"] = run_full_pipeline(cfg, write_exif=cfg.write_exif_dates, on_event=emit)
+    pipeline_res = run_full_pipeline(cfg, write_exif=cfg.write_exif_dates, on_event=emit)
+    report["pipeline"] = pipeline_res
+    if isinstance(pipeline_res.get("vlm"), dict) and pipeline_res["vlm"].get("ok") is False:
+        report["ok"] = False
 
     if include_backup and cfg.backup_dir:
         emit("Step 5/5: Mirroring enriched archive to backup drive...")
@@ -146,6 +162,7 @@ def run_autopilot(
             Path(cfg.backup_dir),
             verify_hashes=verify_backup,
             on_progress=emit,
+            redacted=redacted,
         )
         if not report["backup"].get("ok"):
             report["ok"] = False

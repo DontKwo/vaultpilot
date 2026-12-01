@@ -45,6 +45,18 @@ def format_docker_volume_path(archive_dir: Path) -> str:
     return archive_dir.resolve().as_posix()
 
 
+def check_docker_running() -> bool:
+    # Probe whether the Docker daemon is reachable and accepting container commands.
+    docker_bin = resolve_tool("docker")
+    if not docker_bin:
+        return False
+    try:
+        res = subprocess.run([docker_bin, "info"], capture_output=True, text=True, timeout=6, check=False, env=build_tool_env())
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
 def docker_supports_nvidia() -> bool:
     # Check whether Docker Engine has NVIDIA container runtime registered before adding GPU compose keys.
     docker_bin = resolve_tool("docker")

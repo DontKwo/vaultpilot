@@ -223,6 +223,7 @@ def mirror_archive_backup(
     backup_dir: Path,
     verify_hashes: bool = False,
     on_progress: Callable[[str], None] | None = None,
+    redacted: bool = False,
 ) -> dict[str, Any]:
     # Mirror enriched media and sidecars cleanly to a backup drive with live telemetry.
     src = source_dir.resolve()
@@ -241,7 +242,8 @@ def mirror_archive_backup(
     rsync_bin = resolve_tool("rsync")
 
     if on_progress:
-        on_progress(f"Mirroring {total_files} files from {src} to {dst}...")
+        msg = f"Mirroring {total_files} files cleanly..." if redacted else f"Mirroring {total_files} files from {src} to {dst}..."
+        on_progress(msg)
 
     if robocopy_bin:
         res = subprocess.run(
@@ -302,5 +304,6 @@ def mirror_archive_backup(
         "total_source": total_files,
         "copied": copied,
         "verified": verified,
-        "mismatches": mismatches[:20],
+        "mismatch_count": len(mismatches),
+        "mismatches": [] if redacted else mismatches[:20],
     }

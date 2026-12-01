@@ -135,3 +135,42 @@ def test_supervisor_control_and_http_bridge_security(tmp_path: Path) -> None:
             assert exc.code == 403
     finally:
         srv.shutdown()
+
+
+def test_auto_setup_reports_action_required_and_redacted_mirror(tmp_path: Path) -> None:
+    from vaultpilot.storage import mirror_archive_backup
+
+    cfg = AppConfig(archive_dir=str(tmp_path / "src"), work_dir=str(tmp_path / "work"), enable_whisper=False)
+    mock_report = {
+        "platform": "windows",
+        "gpu_name": "NVIDIA GeForce RTX 3060 Ti",
+        "vram_gb": 8.0,
+        "recommended": recommend_models(8.0),
+        "tools": {"docker": {"present": False, "path": ""}, "ollama": {"present": True, "path": "ollama"}},
+        "optional_tools": {"jpegtran": False},
+        "docker_running": False,
+        "tailscale_status": {"installed": True, "running": False, "auth_url": "https://login.tailscale.com/a/example"},
+        "ollama_running": True,
+        "ollama_models": ["qwen3-vl:4b"],
+        "vlm_model_ready": True,
+        "install_plan": [{"tool": "docker", "label": "Docker", "cmd": ["winget", "install"], "requires_confirm": True}],
+    }
+    with (
+        patch("vaultpilot.preflight.inspect_tools", return_value=mock_report),
+        patch("vaultpilot.preflight.ensure_ollama_running", return_value={"ok": True, "running": True, "models": ["qwen3-vl:4b"]}),
+        patch("vaultpilot.preflight.ensure_ollama_model", return_value={"ok": True, "already_present": True}),
+    ):
+        res = run_auto_setup(cfg, confirmed_system=False)
+    assert res["ok"] is False
+    joined_actions = " ".join(res["action_required"])
+    assert "--yes-system" in joined_actions
+    assert "login.tailscale.com" in joined_actions
+
+    src = tmp_path / "src"
+    dst = tmp_path / "dst"
+    src.mkdir()
+    (src / "secret_family_clip.mp4").write_bytes(b"abc123")
+    mir = mirror_archive_backup(src, dst, verify_hashes=True, redacted=True)
+    assert mir["ok"] is True
+    assert mir["mismatches"] == []
+    assert mir["mismatch_count"] == 0

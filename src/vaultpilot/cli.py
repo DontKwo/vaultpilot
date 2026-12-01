@@ -43,10 +43,53 @@ def _cmd_autopilot(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | No
         include_backup=bool(cfg.backup_dir and not args.skip_backup),
         verify_backup=bool(args.verify_backup),
         apply_hardware_defaults=False,
+        redacted=bool(args.redacted),
         on_event=print,
     )
     print(json.dumps(result, indent=2))
     return 0 if result.get("ok") else 1
+
+
+def _cmd_configure(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    # Persist archive, backup, and server settings to config.yaml without inspecting archive contents.
+    if args.archive:
+        cfg.archive_dir = args.archive
+    if args.source:
+        cfg.source_mode = args.source
+    if args.rclone_remote:
+        cfg.rclone_remote = args.rclone_remote
+    if args.backup:
+        cfg.backup_dir = args.backup
+    if args.work_dir:
+        cfg.work_dir = args.work_dir
+    if args.immich_dir:
+        cfg.immich_dir = args.immich_dir
+    if args.mode:
+        cfg.immich_access_mode = args.mode
+    if args.domain:
+        cfg.immich_domain = args.domain
+    if args.cloudflare_token:
+        cfg.cloudflare_tunnel_token = args.cloudflare_token
+    if args.write_exif:
+        cfg.write_exif_dates = True
+    if args.auto_models:
+        apply_recommended_models(cfg)
+    saved = save_config(cfg, cfg_path)
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "config_file": str(saved),
+                "source_mode": cfg.source_mode,
+                "immich_access_mode": cfg.immich_access_mode,
+                "vlm_model": cfg.vlm_model,
+                "whisper_model": cfg.whisper_model,
+                "write_exif_dates": cfg.write_exif_dates,
+            },
+            indent=2,
+        )
+    )
+    return 0
 
 
 def _cmd_setup(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
@@ -149,7 +192,7 @@ def _cmd_storage(cfg: AppConfig, args: argparse.Namespace) -> int:
     if args.st_cmd == "mirror":
         src = Path(args.source or cfg.archive_dir)
         dst = Path(args.dest or cfg.backup_dir)
-        res = mirror_archive_backup(src, dst, verify_hashes=bool(args.verify), on_progress=print)
+        res = mirror_archive_backup(src, dst, verify_hashes=bool(args.verify), on_progress=print, redacted=bool(args.redacted))
         print(json.dumps(res, indent=2))
         return 0 if res.get("ok") else 1
     return 1
@@ -219,6 +262,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_auto.add_argument("--skip-immich", action="store_true")
     p_auto.add_argument("--skip-backup", action="store_true")
     p_auto.add_argument("--auto-models", action="store_true", help="Apply hardware VRAM model sizing automatically")
+    p_auto.add_argument("--redacted", action="store_true", help="Suppress mismatch filename lists from JSON output for agent safety")
+
+    p_cfg = sub.add_parser("configure", help="Write VaultPilot config settings without scanning media files")
+    p_cfg.add_argument("--archive", type=str, default="")
+    p_cfg.add_argument("--source", choices=["local", "rclone"], default="")
+    p_cfg.add_argument("--rclone-remote", type=str, default="")
+    p_cfg.add_argument("--backup", type=str, default="")
+    p_cfg.add_argument("--work-dir", type=str, default="")
+    p_cfg.add_argument("--immich-dir", type=str, default="")
+    p_cfg.add_argument("--mode", choices=["tailscale", "local", "cloudflare", "caddy"], default="")
+    p_cfg.add_argument("--domain", type=str, default="")
+    p_cfg.add_argument("--cloudflare-token", type=str, default="")
+    p_cfg.add_argument("--write-exif", action="store_true")
+    p_cfg.add_argument("--auto-models", action="store_true")
 
     p_setup = sub.add_parser("setup", help="Inspect tools, install prerequisites, and pull models")
     p_setup.add_argument("--install-missing", action="store_true")
@@ -260,6 +317,7 @@ def build_parser() -> argparse.ArgumentParser:
     st_mir.add_argument("--source", default="", type=str)
     st_mir.add_argument("--dest", default="", type=str)
     st_mir.add_argument("--verify", action="store_true")
+    st_mir.add_argument("--redacted", action="store_true", help="Omit filename mismatch lists from stdout")
 
     p_sup = sub.add_parser("supervisor", help="Sanitized telemetry, prompts, and airgap HTTP bridge")
     sup_sub = p_sup.add_subparsers(dest="sup_cmd", required=True)
@@ -305,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load_config(cfg_path)
     if args.command == "autopilot":
         return _cmd_autopilot(cfg, args, cfg_path)
+    if args.command == "configure":
+        return _cmd_configure(cfg, args, cfg_path)
     if args.command == "setup":
         return _cmd_setup(cfg, args, cfg_path)
     if args.command == "run":

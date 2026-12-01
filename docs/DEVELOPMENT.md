@@ -11,10 +11,11 @@
 - `src/vaultpilot/gui/`: PyWebView desktop launcher, loopback HTTP API bridge, `--self-test`, and `--screenshot`.
 
 ## Development Commands
-Run tests and GUI checks with `uv`:
+Sync dependencies and run tests and GUI checks with `uv`:
 ```bash
-uv run --no-project --with pillow --with imagehash --with pyyaml --with pywebview --with pytest python -m pytest -q
-PYTHONPATH=src uv run --no-project --with pillow --with imagehash --with pyyaml --with pywebview python main.py --self-test
+uv sync
+uv run pytest -q
+uv run python main.py --self-test
 ```
 
 Build platform executables via PyInstaller:
