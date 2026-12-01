@@ -1,4 +1,4 @@
-"""Tests for media auditing, date parsing, perceptual dupes, XMP sidecars, and Immich compose."""
+"""Tests for media auditing, date parsing, perceptual dupes, XMP sidecars, storage, and Immich."""
 from pathlib import Path
 from PIL import Image
 import pytest
@@ -20,6 +20,7 @@ from vaultpilot.storage import build_format_plan, evaluate_drive_health, execute
     ("rel_path", "expected"),
     [
         ("Pictures/2026-02-13 Wedding/img01.jpg", "2026-02-13"),
+        ("Pictures/Camera/IMG_20180714_153022.jpg", "2018-07-14"),
         ("Home Video/1997/1997-06 (1).mp4", "1997-06-01"),
         ("Home Video/2004/2004-07 Sam Singing.mp4", "2004-07-01"),
         ("Pictures/1996/scan001.jpg", "1996-01-01"),
@@ -30,7 +31,7 @@ def test_infer_date_from_path(rel_path: str, expected: str) -> None:
     assert infer_date_from_path(rel_path) == expected
 
 
-def test_stages_audit_dates_dupes_and_xmp(tmp_path: Path) -> None:
+def test_stages_incremental_audit_dates_dupes_and_xmp(tmp_path: Path) -> None:
     archive = tmp_path / "archive"
     work = tmp_path / "work"
     (archive / "2005").mkdir(parents=True)
@@ -47,8 +48,13 @@ def test_stages_audit_dates_dupes_and_xmp(tmp_path: Path) -> None:
     audit_res = run_stage0_audit(archive, db, work)
     assert audit_res["total"] == 3
     assert audit_res["corrupt"] == 1
+    assert audit_res["cached"] == 0
     assert (work / "manifest.sha256").is_file()
     assert "corrupt.jpg" in (work / "corrupt_report.csv").read_text(encoding="utf-8")
+
+    # Second Stage 0 pass hits cached (size, mtime_ns) cleanly.
+    audit_cached = run_stage0_audit(archive, db, work)
+    assert audit_cached["cached"] == 3
 
     date_res = run_stage1_dates(archive, db, write_exif=False)
     assert date_res["dated"] == 2
@@ -64,6 +70,8 @@ def test_stages_audit_dates_dupes_and_xmp(tmp_path: Path) -> None:
     )
     xmp_res = run_stage5_xmp_and_fts(archive, db)
     assert xmp_res["xmp_written"] >= 1
+    assert run_stage5_xmp_and_fts(archive, db)["xmp_written"] == 0
+
     sidecar = Path(f"{img1}.xmp")
     assert sidecar.is_file()
     xml_body = sidecar.read_text(encoding="utf-8")
@@ -78,7 +86,7 @@ def test_build_xmp_escapes_xml_specials() -> None:
     assert "&lt;1999&gt;" in xml_out
 
 
-def test_immich_compose_generation_mounts_readonly(tmp_path: Path) -> None:
+def test_immich_compose_presets_and_cloudflare_token(tmp_path: Path) -> None:
     immich_dir = tmp_path / "immich"
     archive_dir = tmp_path / "Family"
     archive_dir.mkdir()
@@ -94,8 +102,9 @@ def test_immich_compose_generation_mounts_readonly(tmp_path: Path) -> None:
     assert "immich_caddy" in Path(caddy_res["compose_file"]).read_text(encoding="utf-8")
     assert "photos.example.com" in (immich_dir / "Caddyfile").read_text(encoding="utf-8")
 
-    cf_res = generate_immich_files(immich_dir, archive_dir, use_nvidia=False, access_mode="cloudflare")
+    cf_res = generate_immich_files(immich_dir, archive_dir, use_nvidia=False, access_mode="cloudflare", cloudflare_token="tok_secret_123")
     assert "immich_cloudflared" in Path(cf_res["compose_file"]).read_text(encoding="utf-8")
+    assert "CLOUDFLARE_TUNNEL_TOKEN=tok_secret_123" in Path(cf_res["env_file"]).read_text(encoding="utf-8")
 
 
 def test_storage_format_guard_and_verified_mirror(tmp_path: Path) -> None:
@@ -117,5 +126,5 @@ def test_storage_format_guard_and_verified_mirror(tmp_path: Path) -> None:
     assert mirror_res["ok"] is True
     assert mirror_res["verified"] == 1
     assert (dst / "clip_01.txt").read_text(encoding="utf-8") == "family archive sample"
-    health = evaluate_drive_health(str(src))
+    health = evaluate_drive_health(str(src), immich_dir=str(tmp_path / "immich"))
     assert "volumes" in health

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VaultPilot | Local Media AI Orchestrator</title>
+  <title>VaultPilot | 1-Click Local Media AI Orchestrator</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -13,18 +13,20 @@
         <img src="logo.png" alt="VaultPilot logo" class="brand-logo" />
         <div>
           <h1>VaultPilot</h1>
-          <p class="subtitle">Local Archive Orchestrator · Immich + Tailscale + Ollama + Whisper</p>
+          <p class="subtitle">1-Click Private Media Archive · Immich + Tailscale + Ollama + Whisper</p>
         </div>
       </div>
       <div class="topbar-badges">
-        <span id="badge-gpu" class="pill pill-neutral">GPU: Checking...</span>
-        <span id="badge-ollama" class="pill pill-neutral">Ollama: Checking...</span>
+        <span id="badge-gpu" class="pill">GPU: Checking...</span>
+        <span id="badge-ollama" class="pill">Ollama: Checking...</span>
+        <span id="badge-immich" class="pill">Immich: Stopped</span>
         <span id="badge-privacy" class="pill pill-safe">Runtime: 100% Offline</span>
       </div>
     </header>
 
     <nav class="tab-bar" role="tablist" aria-label="VaultPilot sections">
-      <button type="button" id="tabs.setup" class="tab-btn active" role="tab" aria-selected="true" data-tab="setup" data-testid="tabs.setup">1. Setup &amp; Models</button>
+      <button type="button" id="tabs.autopilot" class="tab-btn active" role="tab" aria-selected="true" data-tab="autopilot" data-testid="tabs.autopilot">0. 1-Click Autopilot</button>
+      <button type="button" id="tabs.setup" class="tab-btn" role="tab" aria-selected="false" data-tab="setup" data-testid="tabs.setup">1. Setup &amp; Models</button>
       <button type="button" id="tabs.pipeline" class="tab-btn" role="tab" aria-selected="false" data-tab="pipeline" data-testid="tabs.pipeline">2. Pipeline</button>
       <button type="button" id="tabs.immich" class="tab-btn" role="tab" aria-selected="false" data-tab="immich" data-testid="tabs.immich">3. Server &amp; Drives</button>
       <button type="button" id="tabs.search" class="tab-btn" role="tab" aria-selected="false" data-tab="search" data-testid="tabs.search">4. Search</button>
@@ -33,12 +35,91 @@
 
     <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
 
+    <div id="recovery-banner" class="recovery-banner hidden">
+      <span>An earlier local AI job stopped unexpectedly before finishing cleanly. Resume where it left off or reset state.</span>
+      <div class="btn-row">
+        <button type="button" id="autopilot.resume_recovery" class="btn btn-primary" data-testid="autopilot.resume_recovery">Resume Interrupted Run</button>
+        <button type="button" id="autopilot.reset_idle" class="btn btn-secondary" data-testid="autopilot.reset_idle">Reset Idle</button>
+      </div>
+    </div>
+
     <main class="content-area">
-      <section id="tab-setup" class="panel active" role="tabpanel">
+      <section id="tab-autopilot" class="panel active" role="tabpanel">
         <div class="grid-2">
           <div class="card">
-            <h2>Source &amp; Local Paths</h2>
-            <p class="hint">Use an existing local drive/folder or stream via rclone without caching on your OS drive.</p>
+            <h2>1-Click Archive Autopilot</h2>
+            <p class="hint">Handles tool installation, AI model downloads, Immich read-only setup, Tailscale HTTPS, full local AI captioning, and verified backup mirroring in one flow.</p>
+
+            <label class="field-label" for="autopilot.source_mode">Where are your photos &amp; videos?</label>
+            <select id="autopilot.source_mode" class="input" data-testid="autopilot.source_mode" aria-label="Autopilot Source Mode">
+              <option value="local">Already on a local folder or external drive</option>
+              <option value="rclone">Download from cloud via rclone onto external drive</option>
+            </select>
+
+            <div id="autopilot-rclone-wrap" class="hidden">
+              <label class="field-label" for="autopilot.rclone_remote">Cloud rclone Remote Path</label>
+              <input id="autopilot.rclone_remote" class="input" type="text" placeholder="remote:media-archive" data-testid="autopilot.rclone_remote" aria-label="Autopilot rclone Remote Path" />
+            </div>
+
+            <label class="field-label" for="autopilot.archive_dir">Archive Folder</label>
+            <div class="input-row">
+              <input id="autopilot.archive_dir" class="input" type="text" placeholder="media-archive" data-testid="autopilot.archive_dir" aria-label="Autopilot Archive Folder" />
+              <button type="button" id="autopilot.browse_archive" class="btn btn-secondary btn-compact" data-testid="autopilot.browse_archive">Browse...</button>
+            </div>
+
+            <label class="field-label" for="autopilot.backup_dir">Backup Drive Folder (Optional Mirror)</label>
+            <div class="input-row">
+              <input id="autopilot.backup_dir" class="input" type="text" placeholder="backup-archive" data-testid="autopilot.backup_dir" aria-label="Autopilot Backup Folder" />
+              <button type="button" id="autopilot.browse_backup" class="btn btn-secondary btn-compact" data-testid="autopilot.browse_backup">Browse...</button>
+            </div>
+
+            <label class="field-label" for="autopilot.access_mode">Remote Phone / Laptop Viewing Preset</label>
+            <select id="autopilot.access_mode" class="input" data-testid="autopilot.access_mode" aria-label="Autopilot Server Preset">
+              <option value="tailscale">Private Tailnet HTTPS (Tailscale - Recommended)</option>
+              <option value="local">This Computer Only (127.0.0.1:2283)</option>
+              <option value="cloudflare">Cloudflare Zero-Port Tunnel</option>
+              <option value="caddy">Cloud VPS / Custom Domain HTTPS (Caddy)</option>
+            </select>
+
+            <div class="check-row">
+              <label><input id="autopilot.include_immich" type="checkbox" checked data-testid="autopilot.include_immich" aria-label="Start Immich photo server read-only" /> Start Immich gallery &amp; Tailscale HTTPS automatically</label>
+              <label><input id="autopilot.include_backup" type="checkbox" data-testid="autopilot.include_backup" aria-label="Mirror enriched archive to backup folder with SHA-256 verify" /> Mirror &amp; SHA-256 verify to backup folder after enrichment</label>
+              <label><input id="autopilot.confirm_system" type="checkbox" data-testid="autopilot.confirm_system" aria-label="Allow missing prerequisite system installs" /> Allow installing missing tools automatically (FFmpeg, Ollama, Docker, Tailscale)</label>
+            </div>
+
+            <div class="btn-row">
+              <button type="button" id="autopilot.start_btn" class="btn btn-primary" data-testid="autopilot.start_btn">Run Complete 1-Click Autopilot</button>
+              <button type="button" id="autopilot.pause_btn" class="btn btn-secondary" data-testid="autopilot.pause_btn">Pause</button>
+              <button type="button" id="autopilot.resume_btn" class="btn btn-secondary" data-testid="autopilot.resume_btn">Resume</button>
+              <button type="button" id="autopilot.stop_btn" class="btn btn-danger" data-testid="autopilot.stop_btn">Stop</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Live Autopilot Progress</h2>
+            <p id="autopilot-tier-note" class="hint">Checking GPU VRAM tier and local services...</p>
+            <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="autopilot-progress-fill" class="progress-fill"></div>
+            </div>
+            <div id="autopilot-endpoints" class="info-card">
+              <strong>Active Gallery Endpoints</strong>
+              <p id="autopilot-endpoint-text" class="hint">Start Autopilot or Immich to get clickable local &amp; Tailscale URLs.</p>
+              <div class="btn-row">
+                <a id="autopilot.open_local" data-testid="autopilot.open_local" class="btn btn-secondary hidden" href="http://localhost:2283" target="_blank" rel="noopener">Open Local Immich</a>
+                <a id="autopilot.open_tailscale" data-testid="autopilot.open_tailscale" class="btn btn-primary hidden" href="http://localhost:2283" target="_blank" rel="noopener">Open Private Tailscale HTTPS</a>
+              </div>
+            </div>
+            <label class="field-label" for="autopilot-logs">Autopilot Live Log</label>
+            <pre id="autopilot-logs" class="log-box">Ready. Pick an archive folder and click Run Complete 1-Click Autopilot.</pre>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-setup" class="panel" role="tabpanel">
+        <div class="grid-2">
+          <div class="card">
+            <h2>Source &amp; Local Model Configuration</h2>
+            <p class="hint">Fine-tune source folders, AI models, and lossless options. Changes sync cleanly with Autopilot.</p>
 
             <label class="field-label" for="setup.source_mode">Source Mode</label>
             <select id="setup.source_mode" class="input" data-testid="setup.source_mode" aria-label="Source Mode">
@@ -76,21 +157,23 @@
 
             <div class="check-row">
               <label><input id="setup.enable_whisper" type="checkbox" checked data-testid="setup.enable_whisper" aria-label="Enable Whisper video transcripts" /> Enable Whisper video transcripts</label>
-              <label><input id="setup.enable_lossless" type="checkbox" data-testid="setup.enable_lossless" aria-label="Optional 0%-loss JPEG optimize" /> Optional 0%-loss JPEG Huffman optimize (lossy disabled)</label>
+              <label><input id="setup.write_exif" type="checkbox" data-testid="setup.write_exif" aria-label="Write inferred dates back into EXIF tags" /> Write inferred folder dates into EXIF metadata</label>
+              <label><input id="setup.enable_lossless" type="checkbox" data-testid="setup.enable_lossless" aria-label="Optional 0%-loss JPEG optimize" /> Lossless JPEG Huffman optimize via jpegtran (0% quality loss)</label>
             </div>
 
             <div class="btn-row">
               <button type="button" id="setup.save_config" class="btn btn-primary" data-testid="setup.save_config">Save Settings</button>
+              <button type="button" id="setup.apply_recommended" class="btn btn-secondary" data-testid="setup.apply_recommended">Apply GPU Recommendation</button>
               <button type="button" id="setup.refresh_preflight" class="btn btn-secondary" data-testid="setup.refresh_preflight">Re-check Tools</button>
             </div>
           </div>
 
           <div class="card">
-            <h2>One-Click Auto-Installer &amp; Model Pull</h2>
+            <h2>Prerequisite Auto-Installer &amp; Model Pull</h2>
             <p id="tier-recommendation" class="hint">Checking hardware VRAM recommendation...</p>
             <div id="tools-list" class="tools-list"></div>
             <div class="check-row">
-              <label><input id="setup.confirm_system" type="checkbox" data-testid="setup.confirm_system" aria-label="Allow system-level installs such as Docker and Tailscale" /> Allow system-level installs (Docker / Tailscale)</label>
+              <label><input id="setup.confirm_system" type="checkbox" data-testid="setup.confirm_system" aria-label="Allow system-level installs such as Docker and Tailscale" /> Allow system-level installs (Docker / Tailscale / FFmpeg)</label>
             </div>
             <div class="btn-row">
               <button type="button" id="setup.auto_setup" class="btn btn-primary" data-testid="setup.auto_setup">Auto-Setup Tools &amp; Pull AI Models</button>
@@ -105,12 +188,13 @@
           <div class="panel-header">
             <div>
               <h2>Sequential AI Enrichment Pipeline</h2>
-              <p class="hint">Runs Whisper before Ollama VLM so 8 GB GPUs stay inside VRAM. Auto-starts Ollama and pulls missing models.</p>
+              <p class="hint">Runs incrementally cleanly on resume: Stage 0 Fast Audit -> Stage 1 Dates -> Stage 2 Dupes -> Stage 3 Whisper -> Stage 4 VLM -> Stage 5 XMP &amp; Search.</p>
             </div>
             <div class="btn-row">
               <button type="button" id="pipeline.run_all" class="btn btn-primary" data-testid="pipeline.run_all">Run Full Pipeline</button>
               <button type="button" id="pipeline.pause" class="btn btn-secondary" data-testid="pipeline.pause">Pause</button>
               <button type="button" id="pipeline.resume" class="btn btn-secondary" data-testid="pipeline.resume">Resume</button>
+              <button type="button" id="pipeline.retry_errors" class="btn btn-secondary" data-testid="pipeline.retry_errors">Retry Errors</button>
               <button type="button" id="pipeline.stop" class="btn btn-danger" data-testid="pipeline.stop">Stop</button>
             </div>
           </div>
@@ -132,8 +216,8 @@
       <section id="tab-immich" class="panel" role="tabpanel">
         <div class="grid-2">
           <div class="card">
-            <h2>Immich Server &amp; Cloud Access</h2>
-            <p class="hint">Mounts your archive read-only (:ro) in Docker and optionally publishes private HTTPS over Tailscale.</p>
+            <h2>Immich Server &amp; Remote Access</h2>
+            <p class="hint">Mounts your archive read-only (:ro) in Docker and publishes over private Tailscale HTTPS or Cloudflare/Caddy.</p>
             <label class="field-label" for="immich.compose_dir">Immich Compose Directory (Internal SSD)</label>
             <div class="input-row">
               <input id="immich.compose_dir" class="input" type="text" placeholder=".vaultpilot/immich" data-testid="immich.compose_dir" aria-label="Immich Compose Directory" />
@@ -153,22 +237,33 @@
               <input id="immich.domain" class="input" type="text" placeholder="photos.example.com" data-testid="immich.domain" aria-label="Custom Domain" />
             </div>
 
+            <div id="immich-cloudflare-wrap" class="hidden">
+              <label class="field-label" for="immich.cloudflare_token">Cloudflare Tunnel Token</label>
+              <input id="immich.cloudflare_token" class="input" type="password" placeholder="eyJhIjoi..." data-testid="immich.cloudflare_token" aria-label="Cloudflare Tunnel Token" />
+            </div>
+
             <div class="btn-row">
               <button type="button" id="immich.generate_compose" class="btn btn-secondary" data-testid="immich.generate_compose">Generate Compose</button>
               <button type="button" id="immich.start_stack" class="btn btn-primary" data-testid="immich.start_stack">Start Immich Server</button>
               <button type="button" id="immich.tailscale_serve" class="btn btn-secondary" data-testid="immich.tailscale_serve">Publish on Tailscale</button>
             </div>
-            <pre id="immich-output" class="log-box">No compose action run yet.</pre>
+
+            <div id="immich-summary" class="info-card" style="margin-top: 12px;">
+              <strong>Immich Status</strong>
+              <p id="immich-status-text" class="hint">Generate compose or start Immich containers to publish your library.</p>
+            </div>
           </div>
 
           <div class="card">
-            <h2>Drive Formatting &amp; Multi-Drive Backup</h2>
-            <p class="hint">Check filesystem limits (FAT32 4 GB cap, keep Postgres off exFAT), mirror backups, or preview drive formatting.</p>
+            <h2>Drive Health, Formatting &amp; Multi-Drive Backup</h2>
+            <p class="hint">Inspect volumes before copying 500 GB archives, format spare non-OS drives safely, or mirror verified backups.</p>
             <div class="btn-row">
               <button type="button" id="storage.refresh_drives" class="btn btn-secondary" data-testid="storage.refresh_drives">Inspect Drives</button>
             </div>
             <div id="storage-warnings" class="warn-box hidden"></div>
-            <pre id="storage-drives" class="log-box">Click Inspect Drives to check connected volumes.</pre>
+            <div id="storage-drives" class="drives-list" style="margin-top: 8px;">
+              <p class="empty-state">Click Inspect Drives to check filesystems and free capacity.</p>
+            </div>
 
             <hr class="divider-line" />
             <label class="field-label" for="storage.backup_dir">Backup Drive Folder</label>
@@ -184,10 +279,12 @@
             </div>
 
             <hr class="divider-line" />
+            <h3>Guarded Non-System Volume Format</h3>
             <div class="grid-2-tight">
               <div>
                 <label class="field-label" for="storage.format_drive">Format Target Drive</label>
-                <input id="storage.format_drive" class="input" type="text" placeholder="E:" data-testid="storage.format_drive" aria-label="Format Target Drive" />
+                <input id="storage.format_drive" class="input" type="text" list="non-system-drives" placeholder="E:" data-testid="storage.format_drive" aria-label="Format Target Drive" />
+                <datalist id="non-system-drives"></datalist>
               </div>
               <div>
                 <label class="field-label" for="storage.format_fs">Filesystem</label>
@@ -205,30 +302,40 @@
                 <input id="storage.format_label" class="input" type="text" value="VaultArchive" data-testid="storage.format_label" aria-label="Volume Label" />
               </div>
               <div>
-                <label class="field-label" for="storage.format_token">Confirm Token (leave blank to preview)</label>
-                <input id="storage.format_token" class="input" type="text" placeholder="FORMAT E:" data-testid="storage.format_token" aria-label="Format Confirm Token" />
+                <label class="field-label" for="storage.format_token">Confirmation Token</label>
+                <input id="storage.format_token" class="input" type="text" placeholder="Run Preview first..." data-testid="storage.format_token" aria-label="Format Confirm Token" />
               </div>
             </div>
             <div class="check-row">
-              <label><input id="storage.format_confirm" type="checkbox" data-testid="storage.format_confirm" aria-label="Confirm permanent volume erase" /> Confirm permanent erase of non-OS drive</label>
+              <label><input id="storage.format_confirm" type="checkbox" data-testid="storage.format_confirm" aria-label="Confirm permanent volume erase" /> Confirm permanent erase of selected non-OS drive</label>
             </div>
             <div class="btn-row">
-              <button type="button" id="storage.format_btn" class="btn btn-danger" data-testid="storage.format_btn">Preview / Format Drive</button>
+              <button type="button" id="storage.format_preview" class="btn btn-secondary" data-testid="storage.format_preview">Preview Format Plan</button>
+              <button type="button" id="storage.format_execute" class="btn btn-danger" data-testid="storage.format_execute">Execute Volume Format</button>
             </div>
+            <pre id="storage-logs" class="log-box">Ready for storage checks and non-blocking backup sync.</pre>
           </div>
         </div>
       </section>
 
       <section id="tab-search" class="panel" role="tabpanel">
         <div class="card">
-          <h2>Instant FTS5 Archive Search</h2>
-          <p class="hint">Search across year, month, day, people, VLM scene descriptions, OCR text, and video Whisper transcripts.</p>
+          <h2>Instant Archive Search</h2>
+          <p id="search-summary" class="hint">Search across year, people, scene descriptions, tags, OCR signs, and Whisper video transcripts.</p>
           <div class="search-bar">
             <input id="search.query_input" class="input" type="search" placeholder="Try: car 2005  or  lake  or  happy birthday" aria-label="Search archive query" data-testid="search.query_input" />
+            <select id="search.year_filter" class="input input-filter" data-testid="search.year_filter" aria-label="Filter by Year">
+              <option value="">All Years</option>
+            </select>
+            <select id="search.type_filter" class="input input-filter" data-testid="search.type_filter" aria-label="Filter by Media Type">
+              <option value="">Photos + Videos</option>
+              <option value="image">Photos Only</option>
+              <option value="video">Videos Only</option>
+            </select>
             <button type="button" id="search.submit_btn" class="btn btn-primary" data-testid="search.submit_btn">Search</button>
           </div>
           <div id="search-results" class="search-results">
-            <p class="empty-state">Enter keywords above to query archive_index.db.</p>
+            <p class="empty-state">Enter keywords or choose a year filter above to query your local archive.</p>
           </div>
         </div>
       </section>
@@ -237,21 +344,22 @@
         <div class="grid-2">
           <div class="card">
             <h2>Local VLM Prompt Contract</h2>
-            <p class="hint">Cloud AI agents can tune these prompt templates without touching your photos or videos.</p>
+            <p class="hint">Cloud AI assistants can inspect sanitized counts and refine these prompt templates without touching media or filenames.</p>
             <label class="field-label" for="supervisor.prompt_system">System Prompt</label>
             <textarea id="supervisor.prompt_system" class="input textarea" rows="4" data-testid="supervisor.prompt_system" aria-label="System Prompt"></textarea>
             <label class="field-label" for="supervisor.prompt_user">User Prompt Template</label>
             <textarea id="supervisor.prompt_user" class="input textarea" rows="8" data-testid="supervisor.prompt_user" aria-label="User Prompt Template"></textarea>
             <div class="btn-row">
               <button type="button" id="supervisor.save_prompts" class="btn btn-primary" data-testid="supervisor.save_prompts">Save Prompts</button>
+              <button type="button" id="supervisor.reset_prompts" class="btn btn-secondary" data-testid="supervisor.reset_prompts">Reset to Defaults</button>
               <button type="button" id="supervisor.toggle_bridge" class="btn btn-secondary" data-testid="supervisor.toggle_bridge">Start Airgap HTTP Bridge</button>
             </div>
-            <pre id="supervisor-bridge-info" class="log-box">Bridge stopped. Routes allowed: GET /health, GET /status, GET|POST /prompts, POST /control.</pre>
+            <pre id="supervisor-bridge-info" class="log-box">Bridge stopped. Allowed routes: GET /health, GET /status, GET|POST /prompts, POST /control.</pre>
           </div>
 
           <div class="card">
-            <h2>Sanitized Cloud AI Telemetry View</h2>
-            <p class="hint">Exact output returned by <code>vaultpilot supervisor status</code>. File paths, names, OCR, and transcripts are stripped.</p>
+            <h2>Sanitized Cloud AI Telemetry Contract</h2>
+            <p class="hint">Exact output exposed by <code>vaultpilot supervisor status</code>. Zero paths, filenames, names, OCR, or transcripts leave this device.</p>
             <pre id="supervisor-json" class="log-box">{}</pre>
           </div>
         </div>

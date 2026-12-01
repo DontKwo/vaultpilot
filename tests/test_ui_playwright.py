@@ -1,4 +1,4 @@
-"""Real Playwright browser E2E verification generating tests/ui_evidence.json."""
+"""Real Playwright browser E2E verification exercising all 6 tabs and controls."""
 import importlib
 import importlib.util
 import json
@@ -46,7 +46,8 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
         cfg_path,
     )
     db = ArchiveDatabase(work_dir)
-    db.upsert_fts_entry("2005/car.jpg", "2005-05-01", ["Alex"], {"summary": "Red coupe in 2005", "tags": ["car"]}, "")
+    db.upsert_fts_entry("2005/car.jpg", "2005-05-01", ["Alex"], {"summary": "Red coupe in 2005", "tags": ["car"]}, "", media_type="image")
+    db.set_control_stage("vlm")
 
     server, url, _ = start_local_server(config_path=cfg_path)
     interactions: list[dict[str, object]] = []
@@ -55,7 +56,11 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
     try:
         with (
             patch("vaultpilot.gui.api.run_auto_setup", return_value={"ok": True}),
-            patch("vaultpilot.gui.api.start_immich_stack", return_value={"ok": True, "url": "http://localhost:2283"}),
+            patch("vaultpilot.gui.api.run_autopilot", return_value={"ok": True, "urls": {"local_immich": "http://localhost:2283"}}),
+            patch("vaultpilot.gui.api.run_full_pipeline", return_value={"audit": {"total": 1}}),
+            patch("vaultpilot.gui.api.probe_immich_health", return_value=True),
+            patch("vaultpilot.gui.api.get_tailscale_status", return_value={"installed": True, "running": True, "state": "Running", "dns_name": "vault.tail.ts.net"}),
+            patch("vaultpilot.gui.api.start_immich_stack", return_value={"ok": True, "healthy": True, "url": "http://localhost:2283"}),
             patch("vaultpilot.gui.api.enable_tailscale_serve", return_value={"ok": True, "tailnet_url": "https://vault.tail.ts.net"}),
             pw_mod.sync_playwright() as pw,
         ):
@@ -66,9 +71,66 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
             page = browser.new_page(viewport={"width": 1280, "height": 840})
             errors: list[str] = []
             page.on("pageerror", lambda err: errors.append(str(err)))
+            page.on("popup", lambda popup: popup.close())
             page.goto(url, wait_until="networkidle")
             page.wait_for_function("Boolean(window.VAULTPILOT && window.VAULTPILOT.ready)")
 
+            # Intercept target=_blank external endpoint links to test click cleanly without DNS fetch delays.
+            page.evaluate(
+                """() => {
+                    ['autopilot.open_local', 'autopilot.open_tailscale'].forEach((id) => {
+                        const el = document.getElementById(id);
+                        if (el) el.addEventListener('click', (e) => e.preventDefault());
+                    });
+                }"""
+            )
+
+            # Recovery banner + endpoint links
+            page.click('[data-testid="autopilot.resume_recovery"]')
+            seq = _record_interaction(interactions, "autopilot.resume_recovery", "mouse", seq)
+            page.click('[data-testid="autopilot.reset_idle"]')
+            seq = _record_interaction(interactions, "autopilot.reset_idle", "mouse", seq)
+            page.click('[data-testid="autopilot.open_local"]')
+            seq = _record_interaction(interactions, "autopilot.open_local", "mouse", seq)
+            page.click('[data-testid="autopilot.open_tailscale"]')
+            seq = _record_interaction(interactions, "autopilot.open_tailscale", "mouse", seq)
+
+            # Tab 0: 1-Click Autopilot
+            page.select_option('[data-testid="autopilot.source_mode"]', "rclone")
+            seq = _record_interaction(interactions, "autopilot.source_mode", "mouse", seq)
+            page.fill('[data-testid="autopilot.rclone_remote"]', "remote:archive")
+            seq = _record_interaction(interactions, "autopilot.rclone_remote", "keyboard", seq)
+            page.select_option('[data-testid="autopilot.source_mode"]', "local")
+            page.fill('[data-testid="autopilot.archive_dir"]', str(archive_dir))
+            seq = _record_interaction(interactions, "autopilot.archive_dir", "keyboard", seq)
+            page.click('[data-testid="autopilot.browse_archive"]')
+            seq = _record_interaction(interactions, "autopilot.browse_archive", "mouse", seq)
+            page.fill('[data-testid="autopilot.backup_dir"]', str(backup_dir))
+            seq = _record_interaction(interactions, "autopilot.backup_dir", "keyboard", seq)
+            page.click('[data-testid="autopilot.browse_backup"]')
+            seq = _record_interaction(interactions, "autopilot.browse_backup", "mouse", seq)
+            page.select_option('[data-testid="autopilot.access_mode"]', "tailscale")
+            seq = _record_interaction(interactions, "autopilot.access_mode", "mouse", seq)
+            page.click('[data-testid="autopilot.include_immich"]')
+            seq = _record_interaction(interactions, "autopilot.include_immich", "mouse", seq)
+            page.click('[data-testid="autopilot.include_immich"]')
+            page.click('[data-testid="autopilot.include_backup"]')
+            seq = _record_interaction(interactions, "autopilot.include_backup", "mouse", seq)
+            page.click('[data-testid="autopilot.confirm_system"]')
+            seq = _record_interaction(interactions, "autopilot.confirm_system", "mouse", seq)
+            page.click('[data-testid="autopilot.pause_btn"]')
+            seq = _record_interaction(interactions, "autopilot.pause_btn", "mouse", seq)
+            page.click('[data-testid="autopilot.resume_btn"]')
+            seq = _record_interaction(interactions, "autopilot.resume_btn", "mouse", seq)
+            page.click('[data-testid="autopilot.stop_btn"]')
+            seq = _record_interaction(interactions, "autopilot.stop_btn", "mouse", seq)
+            page.click('[data-testid="autopilot.start_btn"]')
+            seq = _record_interaction(interactions, "autopilot.start_btn", "mouse", seq)
+            page.wait_for_function("document.querySelector('#status-banner').textContent.includes('Autopilot')")
+
+            # Tab 1: Setup & Models
+            page.click('[data-testid="tabs.setup"]')
+            seq = _record_interaction(interactions, "tabs.setup", "mouse", seq)
             page.select_option('[data-testid="setup.source_mode"]', "rclone")
             seq = _record_interaction(interactions, "setup.source_mode", "mouse", seq)
             page.fill('[data-testid="setup.rclone_remote"]', "remote:archive")
@@ -89,8 +151,12 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
             page.click('[data-testid="setup.enable_whisper"]')
             seq = _record_interaction(interactions, "setup.enable_whisper", "mouse", seq)
             page.click('[data-testid="setup.enable_whisper"]')
+            page.click('[data-testid="setup.write_exif"]')
+            seq = _record_interaction(interactions, "setup.write_exif", "mouse", seq)
             page.click('[data-testid="setup.enable_lossless"]')
             seq = _record_interaction(interactions, "setup.enable_lossless", "mouse", seq)
+            page.click('[data-testid="setup.apply_recommended"]')
+            seq = _record_interaction(interactions, "setup.apply_recommended", "mouse", seq)
             page.click('[data-testid="setup.save_config"]')
             seq = _record_interaction(interactions, "setup.save_config", "mouse", seq)
             page.wait_for_function("document.querySelector('#status-banner').textContent.includes('Settings saved')")
@@ -102,23 +168,30 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
             page.click('[data-testid="setup.auto_setup"]')
             seq = _record_interaction(interactions, "setup.auto_setup", "mouse", seq)
 
+            # Tab 2: Pipeline
             page.click('[data-testid="tabs.pipeline"]')
             seq = _record_interaction(interactions, "tabs.pipeline", "mouse", seq)
             page.click('[data-testid="pipeline.pause"]')
             seq = _record_interaction(interactions, "pipeline.pause", "mouse", seq)
             page.click('[data-testid="pipeline.resume"]')
             seq = _record_interaction(interactions, "pipeline.resume", "mouse", seq)
+            page.click('[data-testid="pipeline.retry_errors"]')
+            seq = _record_interaction(interactions, "pipeline.retry_errors", "mouse", seq)
             page.click('[data-testid="pipeline.stop"]')
             seq = _record_interaction(interactions, "pipeline.stop", "mouse", seq)
             page.click('[data-testid="pipeline.run_all"]')
             seq = _record_interaction(interactions, "pipeline.run_all", "mouse", seq)
 
+            # Tab 3: Server & Drives
             page.click('[data-testid="tabs.immich"]')
             seq = _record_interaction(interactions, "tabs.immich", "mouse", seq)
             page.fill('[data-testid="immich.compose_dir"]', str(tmp_path / "immich"))
             seq = _record_interaction(interactions, "immich.compose_dir", "keyboard", seq)
             page.click('[data-testid="immich.browse_compose"]')
             seq = _record_interaction(interactions, "immich.browse_compose", "mouse", seq)
+            page.select_option('[data-testid="immich.access_mode"]', "cloudflare")
+            page.fill('[data-testid="immich.cloudflare_token"]', "cf_test_token")
+            seq = _record_interaction(interactions, "immich.cloudflare_token", "keyboard", seq)
             page.select_option('[data-testid="immich.access_mode"]', "caddy")
             page.fill('[data-testid="immich.domain"]', "photos.example.com")
             seq = _record_interaction(interactions, "immich.domain", "keyboard", seq)
@@ -126,12 +199,12 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
             seq = _record_interaction(interactions, "immich.access_mode", "mouse", seq)
             page.click('[data-testid="immich.generate_compose"]')
             seq = _record_interaction(interactions, "immich.generate_compose", "mouse", seq)
-            page.wait_for_function("document.querySelector('#immich-output').textContent.includes('docker-compose.yml')")
+            page.wait_for_function("document.querySelector('#immich-status-text').textContent.includes('Generated')")
             page.click('[data-testid="immich.start_stack"]')
             seq = _record_interaction(interactions, "immich.start_stack", "mouse", seq)
             page.click('[data-testid="immich.tailscale_serve"]')
             seq = _record_interaction(interactions, "immich.tailscale_serve", "mouse", seq)
-            page.wait_for_function("document.querySelector('#immich-output').textContent.includes('tail.ts.net')")
+            page.wait_for_function("document.querySelector('#immich-status-text').textContent.includes('tail.ts.net')")
 
             page.click('[data-testid="storage.refresh_drives"]')
             seq = _record_interaction(interactions, "storage.refresh_drives", "mouse", seq)
@@ -143,28 +216,36 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
             seq = _record_interaction(interactions, "storage.verify_mirror", "mouse", seq)
             page.click('[data-testid="storage.mirror_btn"]')
             seq = _record_interaction(interactions, "storage.mirror_btn", "mouse", seq)
-            page.wait_for_function("document.querySelector('#status-banner').textContent.includes('Backup mirror completed')")
+            page.wait_for_function("document.querySelector('#status-banner').textContent.includes('Backup mirror')")
             page.fill('[data-testid="storage.format_drive"]', "Z:")
             seq = _record_interaction(interactions, "storage.format_drive", "keyboard", seq)
             page.select_option('[data-testid="storage.format_fs"]', "exfat")
             seq = _record_interaction(interactions, "storage.format_fs", "mouse", seq)
             page.fill('[data-testid="storage.format_label"]', "VaultTest")
             seq = _record_interaction(interactions, "storage.format_label", "keyboard", seq)
+            page.click('[data-testid="storage.format_preview"]')
+            seq = _record_interaction(interactions, "storage.format_preview", "mouse", seq)
             page.fill('[data-testid="storage.format_token"]', "")
             seq = _record_interaction(interactions, "storage.format_token", "keyboard", seq)
             page.click('[data-testid="storage.format_confirm"]')
             seq = _record_interaction(interactions, "storage.format_confirm", "mouse", seq)
-            page.click('[data-testid="storage.format_btn"]')
-            seq = _record_interaction(interactions, "storage.format_btn", "mouse", seq)
+            page.click('[data-testid="storage.format_execute"]')
+            seq = _record_interaction(interactions, "storage.format_execute", "mouse", seq)
 
+            # Tab 4: Search (with Year & Type filters)
             page.click('[data-testid="tabs.search"]')
             seq = _record_interaction(interactions, "tabs.search", "mouse", seq)
             page.fill('[data-testid="search.query_input"]', "car 2005")
             seq = _record_interaction(interactions, "search.query_input", "keyboard", seq)
+            page.select_option('[data-testid="search.year_filter"]', "2005")
+            seq = _record_interaction(interactions, "search.year_filter", "mouse", seq)
+            page.select_option('[data-testid="search.type_filter"]', "image")
+            seq = _record_interaction(interactions, "search.type_filter", "mouse", seq)
             page.click('[data-testid="search.submit_btn"]')
             seq = _record_interaction(interactions, "search.submit_btn", "mouse", seq)
             page.wait_for_function("document.querySelector('#search-results').textContent.includes('2005/car.jpg')")
 
+            # Tab 5: Cloud AI Bridge
             page.click('[data-testid="tabs.supervisor"]')
             seq = _record_interaction(interactions, "tabs.supervisor", "mouse", seq)
             cur_sys = page.input_value('[data-testid="supervisor.prompt_system"]')
@@ -176,13 +257,15 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
             page.click('[data-testid="supervisor.save_prompts"]')
             seq = _record_interaction(interactions, "supervisor.save_prompts", "mouse", seq)
             page.wait_for_function("document.querySelector('#status-banner').textContent.includes('Prompts validated and saved')")
+            page.click('[data-testid="supervisor.reset_prompts"]')
+            seq = _record_interaction(interactions, "supervisor.reset_prompts", "mouse", seq)
             page.click('[data-testid="supervisor.toggle_bridge"]')
             seq = _record_interaction(interactions, "supervisor.toggle_bridge", "mouse", seq)
             page.wait_for_function("document.querySelector('#supervisor-bridge-info').textContent.includes('Active at')")
             page.click('[data-testid="supervisor.toggle_bridge"]')
 
-            page.click('[data-testid="tabs.setup"]')
-            seq = _record_interaction(interactions, "tabs.setup", "mouse", seq)
+            page.click('[data-testid="tabs.autopilot"]')
+            seq = _record_interaction(interactions, "tabs.autopilot", "mouse", seq)
 
             # Verify mobile responsive layout (375x812) has zero horizontal overflow
             page.set_viewport_size({"width": 375, "height": 812})
@@ -194,7 +277,7 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
                 "run_id": "playwright_e2e_vaultpilot",
                 "framework": "web",
                 "interactions": interactions,
-                "cases": [{"name": "all_tabs_controls_and_mobile", "status": "passed"}],
+                "cases": [{"name": "all_6_tabs_controls_and_mobile", "status": "passed"}],
                 "layout_findings": [],
             }
             evidence_file = Path(__file__).resolve().parent / "ui_evidence.json"

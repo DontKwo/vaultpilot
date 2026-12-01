@@ -1,12 +1,14 @@
-"""End-to-end pipeline orchestrator shared across CLI and desktop GUI."""
+"""End-to-end pipeline and one-command Autopilot orchestrator shared by CLI and desktop GUI."""
 from pathlib import Path
 from typing import Any, Callable
 
 from vaultpilot.ai_ops import run_rclone_pull, run_stage3_whisper, run_stage4_vlm
 from vaultpilot.config import AppConfig
 from vaultpilot.db import ArchiveDatabase
-from vaultpilot.immich import fetch_people_from_immich_docker
+from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, start_immich_stack
 from vaultpilot.media_ops import run_stage0_audit, run_stage1_dates, run_stage2_dupes, run_stage5_xmp_and_fts
+from vaultpilot.preflight import apply_recommended_models, inspect_tools, run_auto_setup
+from vaultpilot.storage import evaluate_drive_health, mirror_archive_backup
 
 
 def run_full_pipeline(
@@ -38,33 +40,39 @@ def run_full_pipeline(
         if "audit" in selected and not db.get_control().get("stop_requested"):
             db.set_control_stage("audit")
             emit("Running Stage 0 audit & SHA-256 manifest...")
-            summary["audit"] = run_stage0_audit(archive_dir, db, work_dir)
+            summary["audit"] = run_stage0_audit(
+                archive_dir,
+                db,
+                work_dir,
+                enable_lossless_jpeg=cfg.enable_lossless_jpeg,
+                on_progress=emit,
+            )
 
         if "dates" in selected and not db.get_control().get("stop_requested"):
             db.set_control_stage("dates")
             emit("Running Stage 1 date normalizer...")
-            summary["dates"] = run_stage1_dates(archive_dir, db, write_exif=write_exif)
+            summary["dates"] = run_stage1_dates(archive_dir, db, write_exif=write_exif, on_progress=emit)
 
         if "dupes" in selected and not db.get_control().get("stop_requested"):
             db.set_control_stage("dupes")
             emit("Running Stage 2 perceptual duplicate audit...")
-            summary["dupes"] = run_stage2_dupes(archive_dir, db, work_dir)
+            summary["dupes"] = run_stage2_dupes(archive_dir, db, work_dir, on_progress=emit)
 
         if "whisper" in selected and cfg.enable_whisper and not db.get_control().get("stop_requested"):
             db.set_control_stage("whisper")
             emit("Running Stage 3 Whisper video transcription...")
-            summary["whisper"] = run_stage3_whisper(cfg, archive_dir, db)
+            summary["whisper"] = run_stage3_whisper(cfg, archive_dir, db, on_progress=emit)
 
         if "vlm" in selected and not db.get_control().get("stop_requested"):
             db.set_control_stage("vlm")
             emit("Fetching Immich named faces and running Stage 4 local VLM...")
-            people_map = fetch_people_from_immich_docker()
-            summary["vlm"] = run_stage4_vlm(cfg, archive_dir, db, people_map=people_map)
+            people_map = fetch_people_from_immich_docker(immich_pg_dsn=cfg.immich_pg_dsn)
+            summary["vlm"] = run_stage4_vlm(cfg, archive_dir, db, people_map=people_map, on_progress=emit)
 
         if "xmp" in selected and not db.get_control().get("stop_requested"):
             db.set_control_stage("xmp")
             emit("Writing Stage 5 XMP sidecars and updating FTS5 search index...")
-            summary["xmp"] = run_stage5_xmp_and_fts(archive_dir, db)
+            summary["xmp"] = run_stage5_xmp_and_fts(archive_dir, db, on_progress=emit)
 
         db.set_control_stage("idle")
         emit("Pipeline finished.")
@@ -72,3 +80,75 @@ def run_full_pipeline(
     except Exception:
         db.set_control_stage("error")
         raise
+
+
+def run_autopilot(
+    cfg: AppConfig,
+    confirmed_system: bool = False,
+    include_immich: bool = True,
+    include_backup: bool = False,
+    verify_backup: bool = True,
+    apply_hardware_defaults: bool = False,
+    on_event: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    # Run the entire VaultPilot workflow end-to-end from setup and Immich to enrichment and backup.
+    if not cfg.archive_dir:
+        raise ValueError("archive_dir is required before running Autopilot.")
+
+    def emit(msg: str) -> None:
+        if on_event:
+            on_event(msg)
+
+    if apply_hardware_defaults:
+        apply_recommended_models(cfg)
+
+    report: dict[str, Any] = {"ok": True, "urls": {}}
+
+    emit("Step 1/5: Inspecting drive health and available capacity...")
+    storage_health = evaluate_drive_health(cfg.archive_dir, immich_dir=str(cfg.resolved_immich_dir()))
+    report["storage"] = storage_health
+    for warn in storage_health.get("warnings", []):
+        emit(f"Storage warning: {warn}")
+
+    emit("Step 2/5: Installing prerequisites, starting Ollama, and preparing AI models...")
+    setup_res = run_auto_setup(cfg, confirmed_system=confirmed_system, on_progress=emit)
+    report["setup"] = setup_res
+
+    if include_immich:
+        emit("Step 3/5: Generating Immich compose (:ro mount) and starting local containers...")
+        info = inspect_tools(source_mode=cfg.source_mode, include_whisper=False)
+        use_nvidia = "NVIDIA" in str(info.get("gpu_name", "")).upper()
+        files = generate_immich_files(
+            cfg.resolved_immich_dir(),
+            Path(cfg.archive_dir),
+            use_nvidia=None if use_nvidia else False,
+            access_mode=cfg.immich_access_mode,
+            domain=cfg.immich_domain,
+            cloudflare_token=cfg.cloudflare_tunnel_token,
+        )
+        stack = start_immich_stack(cfg.resolved_immich_dir())
+        report["immich"] = {"files": files, "stack": stack}
+        if stack.get("url"):
+            report["urls"]["local_immich"] = str(stack["url"])
+        if cfg.immich_access_mode == "tailscale":
+            ts = enable_tailscale_serve(2283)
+            report["tailscale"] = {"serve": ts, "status": get_tailscale_status()}
+            if ts.get("tailnet_url"):
+                report["urls"]["tailscale"] = str(ts["tailnet_url"])
+
+    emit("Step 4/5: Running sequential local AI enrichment pipeline...")
+    report["pipeline"] = run_full_pipeline(cfg, write_exif=cfg.write_exif_dates, on_event=emit)
+
+    if include_backup and cfg.backup_dir:
+        emit("Step 5/5: Mirroring enriched archive to backup drive...")
+        report["backup"] = mirror_archive_backup(
+            Path(cfg.archive_dir),
+            Path(cfg.backup_dir),
+            verify_hashes=verify_backup,
+            on_progress=emit,
+        )
+        if not report["backup"].get("ok"):
+            report["ok"] = False
+
+    emit("Autopilot workflow complete.")
+    return report

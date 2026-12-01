@@ -1,38 +1,31 @@
 """AI processing stages: rclone source pull, Whisper video transcription, and Ollama VLM."""
 import base64
 import gc
+import hashlib
 import importlib
 import importlib.util
 import io
 import json
 import logging
-import os
 from pathlib import Path
-import shutil
+import re
 import subprocess
 import sys
 import time
 from typing import Any, Callable
+import urllib.error
 import urllib.request
 
+import pillow_heif
 from PIL import Image
 
 from vaultpilot.config import AppConfig, load_prompts
-from vaultpilot.db import ArchiveDatabase
+from vaultpilot.db import ArchiveDatabase, wait_if_paused_or_stopped
+from vaultpilot.tools import build_tool_env, resolve_tool
+
+pillow_heif.register_heif_opener()
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _find_ollama_bin() -> str | None:
-    found = shutil.which("ollama")
-    if found:
-        return found
-    if sys.platform == "win32":
-        local_app = os.environ.get("LOCALAPPDATA", "")
-        cand = Path(local_app) / "Programs" / "Ollama" / "ollama.exe"
-        if cand.is_file():
-            return str(cand)
-    return None
 
 
 def list_ollama_models(ollama_url: str, timeout_sec: float = 0.5) -> tuple[bool, list[str]]:
@@ -53,10 +46,10 @@ def ensure_ollama_running(ollama_url: str, timeout_sec: float = 12.0) -> dict[st
     running, models = list_ollama_models(ollama_url)
     if running:
         return {"ok": True, "running": True, "models": models, "started": False}
-    ollama_bin = _find_ollama_bin()
+    ollama_bin = resolve_tool("ollama")
     if not ollama_bin:
         return {"ok": False, "running": False, "models": [], "message": "Ollama binary not installed."}
-    kwargs: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    kwargs: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "env": build_tool_env()}
     if sys.platform == "win32":
         kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
     else:
@@ -134,9 +127,9 @@ def ensure_whisper_model(model_name: str, on_progress: Callable[[str], None] | N
 
 def run_rclone_pull(remote: str, dest_dir: Path, on_progress: Callable[[str], None] | None = None) -> dict[str, Any]:
     # Stream cloud remote files straight to destination drive without caching on system disk.
-    rclone_bin = shutil.which("rclone")
+    rclone_bin = resolve_tool("rclone")
     if not rclone_bin:
-        return {"ok": False, "message": "rclone binary not found on PATH."}
+        return {"ok": False, "message": "rclone binary not found."}
     dest_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
         rclone_bin,
@@ -155,7 +148,7 @@ def run_rclone_pull(remote: str, dest_dir: Path, on_progress: Callable[[str], No
         "10s",
         "--stats-one-line",
     ]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=build_tool_env())
     last_line = ""
     assert proc.stdout is not None
     for line in proc.stdout:
@@ -169,14 +162,17 @@ def run_rclone_pull(remote: str, dest_dir: Path, on_progress: Callable[[str], No
 
 
 def extract_video_keyframes(video_path: Path, cache_dir: Path, max_frames: int = 6) -> list[Path]:
-    # Extract representative scene-change frames or uniform fallback frames into cache_dir.
-    if not shutil.which("ffmpeg"):
+    # Extract scene-change frames safely with collision-free hashed file prefixes.
+    ffmpeg_bin = resolve_tool("ffmpeg")
+    if not ffmpeg_bin:
         return []
     cache_dir.mkdir(parents=True, exist_ok=True)
-    pattern = cache_dir / f"{video_path.stem}_kf_%03d.jpg"
+    tag = hashlib.sha1(video_path.as_posix().encode("utf-8")).hexdigest()[:12]
+    pattern = cache_dir / f"kf_{tag}_%03d.jpg"
+    env = build_tool_env()
     subprocess.run(
         [
-            "ffmpeg",
+            ffmpeg_bin,
             "-y",
             "-i",
             str(video_path),
@@ -191,16 +187,18 @@ def extract_video_keyframes(video_path: Path, cache_dir: Path, max_frames: int =
         capture_output=True,
         timeout=120,
         check=False,
+        env=env,
     )
-    frames = sorted(cache_dir.glob(f"{video_path.stem}_kf_*.jpg"))
+    frames = sorted(cache_dir.glob(f"kf_{tag}_*.jpg"))
     if not frames:
         subprocess.run(
-            ["ffmpeg", "-y", "-i", str(video_path), "-vf", "fps=1/20,scale='min(896,iw)':-2", "-frames:v", str(max_frames), str(pattern)],
+            [ffmpeg_bin, "-y", "-i", str(video_path), "-vf", "fps=1/20,scale='min(896,iw)':-2", "-frames:v", str(max_frames), str(pattern)],
             capture_output=True,
             timeout=120,
             check=False,
+            env=env,
         )
-        frames = sorted(cache_dir.glob(f"{video_path.stem}_kf_*.jpg"))
+        frames = sorted(cache_dir.glob(f"kf_{tag}_*.jpg"))
     return frames[:max_frames]
 
 
@@ -212,9 +210,26 @@ def _format_srt_ts(sec: float) -> str:
     return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
 
 
-def run_stage3_whisper(cfg: AppConfig, archive_dir: Path, db: ArchiveDatabase) -> dict[str, int]:
-    # Transcribe all un-transcribed videos sequentially, then release GPU VRAM.
-    if not cfg.enable_whisper or not shutil.which("ffmpeg"):
+def _open_whisper_model(whisper_mod: Any, model_name: str, on_progress: Callable[[str], None] | None) -> Any:
+    # Prefer CUDA GPU execution when NVIDIA drivers & libraries work, falling back to CPU int8 cleanly.
+    if resolve_tool("nvidia-smi"):
+        try:
+            return whisper_mod.WhisperModel(model_name, device="cuda", compute_type="float16")
+        except Exception as exc:
+            if on_progress:
+                on_progress(f"Whisper CUDA fallback to CPU int8 ({exc}).")
+    return whisper_mod.WhisperModel(model_name, device="cpu", compute_type="int8")
+
+
+def run_stage3_whisper(
+    cfg: AppConfig,
+    archive_dir: Path,
+    db: ArchiveDatabase,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, int]:
+    # Transcribe un-transcribed videos sequentially with hashed WAV temp paths, then unload VRAM.
+    ffmpeg_bin = resolve_tool("ffmpeg")
+    if not cfg.enable_whisper or not ffmpeg_bin:
         return {"transcribed": 0}
     if importlib.util.find_spec("faster_whisper") is None:
         return {"transcribed": 0, "skipped_missing_whisper": 1}
@@ -224,28 +239,27 @@ def run_stage3_whisper(cfg: AppConfig, archive_dir: Path, db: ArchiveDatabase) -
     if not rows:
         return {"transcribed": 0}
 
-    use_cuda = shutil.which("nvidia-smi") is not None
-    device = "cuda" if use_cuda else "cpu"
-    compute_type = "float16" if use_cuda else "int8"
-    model = whisper_mod.WhisperModel(cfg.whisper_model, device=device, compute_type=compute_type)
+    model = _open_whisper_model(whisper_mod, cfg.whisper_model, on_progress)
     cache_dir = cfg.resolved_work_dir() / "audio_cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
     count = 0
+    env = build_tool_env()
 
     try:
-        for row in rows:
-            ctrl = db.get_control()
-            if ctrl.get("stop_requested"):
+        for idx, row in enumerate(rows, start=1):
+            if wait_if_paused_or_stopped(db):
                 break
             rel = str(row["rel_path"])
             video_path = archive_dir / rel
-            wav_path = cache_dir / f"{Path(rel).stem}.wav"
+            wav_tag = hashlib.sha1(rel.encode("utf-8")).hexdigest()[:16]
+            wav_path = cache_dir / f"{wav_tag}.wav"
             try:
                 res = subprocess.run(
-                    ["ffmpeg", "-y", "-i", str(video_path), "-vn", "-ac", "1", "-ar", "16000", str(wav_path)],
+                    [ffmpeg_bin, "-y", "-i", str(video_path), "-vn", "-ac", "1", "-ar", "16000", str(wav_path)],
                     capture_output=True,
                     timeout=300,
                     check=False,
+                    env=env,
                 )
                 if res.returncode != 0 or not wav_path.is_file():
                     db.set_whisper_result(rel, "", error_code="ffmpeg_audio_extract")
@@ -253,12 +267,12 @@ def run_stage3_whisper(cfg: AppConfig, archive_dir: Path, db: ArchiveDatabase) -
                 segments, _ = model.transcribe(str(wav_path), vad_filter=True)
                 srt_lines: list[str] = []
                 text_parts: list[str] = []
-                for idx, seg in enumerate(segments, start=1):
+                for s_idx, seg in enumerate(segments, start=1):
                     text = seg.text.strip()
                     if not text:
                         continue
                     text_parts.append(text)
-                    srt_lines.append(f"{idx}\n{_format_srt_ts(seg.start)} --> {_format_srt_ts(seg.end)}\n{text}\n")
+                    srt_lines.append(f"{s_idx}\n{_format_srt_ts(seg.start)} --> {_format_srt_ts(seg.end)}\n{text}\n")
                 if srt_lines:
                     srt_path = Path(f"{video_path}.srt")
                     tmp_srt = Path(f"{video_path}.srt.tmp")
@@ -266,6 +280,8 @@ def run_stage3_whisper(cfg: AppConfig, archive_dir: Path, db: ArchiveDatabase) -
                     tmp_srt.replace(srt_path)
                 db.set_whisper_result(rel, " ".join(text_parts), error_code="")
                 count += 1
+                if on_progress and (count % 5 == 0 or idx == len(rows)):
+                    on_progress(f"Stage 3 Whisper: transcribed {count}/{len(rows)} videos...")
             except Exception as exc:
                 _LOGGER.debug("Whisper error on %s: %s", rel, exc)
                 db.set_error_code(rel, "whisper_runtime_error")
@@ -285,6 +301,25 @@ def encode_image_resized_b64(img_path: Path, max_dim: int = 896) -> str:
         buf = io.BytesIO()
         rgb.save(buf, format="JPEG", quality=88)
         return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def parse_vlm_json_object(content: str) -> dict[str, Any]:
+    # Parse Ollama response JSON cleanly even when wrapped in markdown code fences.
+    cleaned = content.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        parsed = json.loads(cleaned[start : end + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError("VLM response is not a JSON object.")
+    return parsed
 
 
 def call_ollama_vlm(
@@ -314,11 +349,8 @@ def call_ollama_vlm(
     )
     with urllib.request.urlopen(req, timeout=180) as resp:
         body = json.loads(resp.read().decode("utf-8"))
-    content = body.get("message", {}).get("content", "{}")
-    parsed = json.loads(content)
-    if not isinstance(parsed, dict):
-        raise ValueError("VLM response is not a JSON object.")
-    return parsed
+    content = str(body.get("message", {}).get("content", "{}"))
+    return parse_vlm_json_object(content)
 
 
 def _render_user_prompt(template: str, rel_path: str, date_iso: str, people: list[str], transcript: str) -> str:
@@ -329,22 +361,32 @@ def _render_user_prompt(template: str, rel_path: str, date_iso: str, people: lis
     return out.replace("{transcript}", (transcript[:1200] if transcript else "none"))
 
 
-def run_stage4_vlm(cfg: AppConfig, archive_dir: Path, db: ArchiveDatabase, people_map: dict[str, list[str]] | None = None) -> dict[str, int]:
-    # Run local VLM captioning sequentially with checkpointing and pause/stop checks.
+def run_stage4_vlm(
+    cfg: AppConfig,
+    archive_dir: Path,
+    db: ArchiveDatabase,
+    people_map: dict[str, list[str]] | None = None,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    # Run local VLM captioning sequentially with preflight check, circuit breaker, and pause/stop safety.
     prompts = load_prompts(cfg)
     rows = db.list_pending_vlm()
-    if rows:
-        ensure_ollama_model(cfg.ollama_url, cfg.vlm_model)
+    if not rows:
+        return {"captioned": 0, "ok": True}
+
+    ready = ensure_ollama_model(cfg.ollama_url, cfg.vlm_model, on_progress=on_progress)
+    ready_ok = bool(ready.get("ok"))
+    if not ready_ok and on_progress:
+        on_progress(f"Ollama setup note: {ready.get('message', 'Model unavailable.')}")
+
     kf_cache = cfg.resolved_work_dir() / "keyframes_cache"
     completed = 0
+    consecutive_req_errors = 0
+    error_limit = 5 if ready_ok else 1
     avg_ms = float(db.get_control().get("avg_vlm_ms", 0.0) or 0.0)
 
-    for row in rows:
-        while db.get_control().get("paused"):
-            if db.get_control().get("stop_requested"):
-                return {"captioned": completed}
-            time.sleep(1.0)
-        if db.get_control().get("stop_requested"):
+    for idx, row in enumerate(rows, start=1):
+        if wait_if_paused_or_stopped(db):
             break
 
         rel = str(row["rel_path"])
@@ -385,12 +427,23 @@ def run_stage4_vlm(cfg: AppConfig, archive_dir: Path, db: ArchiveDatabase, peopl
             db.set_control_avg_vlm_ms(avg_ms)
             db.set_vlm_result(rel, json.dumps(vlm_obj))
             completed += 1
+            consecutive_req_errors = 0
+            if on_progress and (completed % 10 == 0 or idx == len(rows)):
+                on_progress(f"Stage 4 VLM: captioned {completed}/{len(rows)} items...")
         except json.JSONDecodeError:
+            consecutive_req_errors = 0
             db.set_error_code(rel, "vlm_json_parse_error")
         except Exception as exc:
             _LOGGER.debug("VLM error on %s: %s", rel, exc)
             db.set_error_code(rel, "vlm_request_error")
+            consecutive_req_errors += 1
+            if consecutive_req_errors >= error_limit:
+                detail = str(ready.get("message") or exc) if not ready_ok else str(exc)
+                msg = f"Stage 4 halted after {consecutive_req_errors} Ollama failure(s): {detail}"
+                if on_progress:
+                    on_progress(msg)
+                return {"captioned": completed, "ok": False, "message": msg}
         finally:
             for fp in temp_frames:
                 fp.unlink(missing_ok=True)
-    return {"captioned": completed}
+    return {"captioned": completed, "ok": True}

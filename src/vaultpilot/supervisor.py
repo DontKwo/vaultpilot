@@ -3,28 +3,32 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 from pathlib import Path
-import shutil
 import subprocess
 import threading
 from typing import Any
 
-from vaultpilot.config import AppConfig, load_config, load_prompts, save_prompts
+from vaultpilot.config import AppConfig, load_config, load_prompts, reset_prompts, save_prompts
 from vaultpilot.db import ArchiveDatabase
+from vaultpilot.tools import build_tool_env, resolve_tool
 
 _LOGGER = logging.getLogger(__name__)
+_MAX_BODY_BYTES = 1_048_576
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 def _read_gpu_vram_telemetry() -> dict[str, Any]:
     # Query nvidia-smi for numeric GPU memory stats only.
-    if not shutil.which("nvidia-smi"):
+    nvidia_smi = resolve_tool("nvidia-smi")
+    if not nvidia_smi:
         return {"gpu_present": False, "vram_used_mb": 0, "vram_total_mb": 0}
     try:
         res = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
+            [nvidia_smi, "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
             capture_output=True,
             text=True,
             timeout=5,
             check=False,
+            env=build_tool_env(),
         )
         line = res.stdout.strip().splitlines()[0] if res.stdout.strip() else ""
         if "," in line:
@@ -62,14 +66,14 @@ def get_sanitized_status(cfg: AppConfig) -> dict[str, Any]:
 
 
 def apply_prompt_update(cfg: AppConfig, system_prompt: str, user_prompt: str, version: str) -> dict[str, Any]:
-    # Validate and apply new prompt templates for local AI runs without touching media files.
+    # Validate and apply new prompt templates for local AI runs returning filename only.
     target = save_prompts(cfg, system_prompt=system_prompt, user_prompt=user_prompt, version=version)
-    return {"updated": True, "version": version, "prompts_file": str(target)}
+    return {"updated": True, "version": version, "prompts_file": target.name}
 
 
 def apply_control_action(cfg: AppConfig, action: str) -> dict[str, Any]:
-    # Set safe pipeline control flags (pause, resume, stop, reset_idle).
-    valid = {"pause", "resume", "stop", "reset_idle"}
+    # Set safe pipeline control flags (pause, resume, stop, reset_idle, retry_errors).
+    valid = {"pause", "resume", "stop", "reset_idle", "retry_errors"}
     if action not in valid:
         raise ValueError(f"Unsupported control action: {action}")
     db = ArchiveDatabase(cfg.resolved_work_dir())
@@ -81,6 +85,11 @@ def apply_control_action(cfg: AppConfig, action: str) -> dict[str, Any]:
         db.set_control_flags(paused=0, stop_requested=1)
     elif action == "reset_idle":
         db.reset_control_idle()
+    elif action == "retry_errors":
+        cleared = db.clear_retryable_errors()
+        ctrl = db.get_control()
+        ctrl["cleared_errors"] = cleared
+        return ctrl
     return db.get_control()
 
 
@@ -88,8 +97,12 @@ def start_supervisor_bridge(
     config_path: Path | None = None,
     host: str = "127.0.0.1",
     port: int = 8765,
+    allow_lan: bool = False,
 ) -> tuple[ThreadingHTTPServer, str]:
     # Start a restricted HTTP bridge exposing only sanitized counts, prompts, and control flags.
+    if host not in _LOOPBACK_HOSTS and not allow_lan:
+        raise ValueError("Supervisor bridge must bind to loopback (127.0.0.1) unless allow_lan=True.")
+
     class _BridgeHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             return
@@ -120,20 +133,40 @@ def start_supervisor_bridge(
         def do_POST(self) -> None:  # noqa: N802
             cfg = load_config(config_path)
             route = self.path.split("?", 1)[0]
-            length = int(self.headers.get("Content-Length", "0") or 0)
+            try:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+            except ValueError:
+                self._send_json(400, {"ok": False, "error": "invalid_content_length"})
+                return
+            if length < 0 or length > _MAX_BODY_BYTES:
+                self._send_json(413, {"ok": False, "error": "payload_too_large"})
+                return
             raw = self.rfile.read(length) if length > 0 else b"{}"
-            data = json.loads(raw.decode("utf-8"))
-            if route == "/prompts":
-                cur = load_prompts(cfg)
-                sys_p = str(data.get("system_prompt", cur["system_prompt"]))
-                usr_p = str(data.get("user_prompt", cur["user_prompt"]))
-                ver = str(data.get("version", cur["version"]))
-                self._send_json(200, apply_prompt_update(cfg, sys_p, usr_p, ver))
-            elif route == "/control":
-                action = str(data.get("action", ""))
-                self._send_json(200, {"ok": True, "control": apply_control_action(cfg, action)})
-            else:
-                self._send_json(403, {"ok": False, "error": "airgap_route_blocked"})
+            try:
+                data = json.loads(raw.decode("utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("JSON object expected.")
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": "invalid_json", "message": str(exc)})
+                return
+
+            try:
+                if route == "/prompts":
+                    if data.get("reset"):
+                        self._send_json(200, {"ok": True, "reset": True, **reset_prompts(cfg)})
+                        return
+                    cur = load_prompts(cfg)
+                    sys_p = str(data.get("system_prompt", cur["system_prompt"]))
+                    usr_p = str(data.get("user_prompt", cur["user_prompt"]))
+                    ver = str(data.get("version", cur["version"]))
+                    self._send_json(200, apply_prompt_update(cfg, sys_p, usr_p, ver))
+                elif route == "/control":
+                    action = str(data.get("action", ""))
+                    self._send_json(200, {"ok": True, "control": apply_control_action(cfg, action)})
+                else:
+                    self._send_json(403, {"ok": False, "error": "airgap_route_blocked"})
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": "validation_error", "message": str(exc)})
 
     server = ThreadingHTTPServer((host, port), _BridgeHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

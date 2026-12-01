@@ -19,6 +19,7 @@ import webview
 from vaultpilot.gui.api import VaultPilotApi
 
 _LOGGER = logging.getLogger(__name__)
+_MAX_BODY_BYTES = 1_048_576
 
 
 def resolve_project_root() -> Path:
@@ -40,6 +41,8 @@ def _assets_dir() -> Path:
 
 
 def _make_handler(api: VaultPilotApi, gui_root: Path, assets_root: Path) -> type[BaseHTTPRequestHandler]:
+    gui_resolved = gui_root.resolve()
+
     class VaultPilotHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             return
@@ -61,8 +64,8 @@ def _make_handler(api: VaultPilotApi, gui_root: Path, assets_root: Path) -> type
                 if logo.is_file():
                     self._send(200, logo.read_bytes(), "image/png")
                     return
-            target = (gui_root / path_part).resolve()
-            if not str(target).startswith(str(gui_root.resolve())) or not target.is_file():
+            target = (gui_resolved / path_part).resolve()
+            if not target.is_relative_to(gui_resolved) or not target.is_file():
                 self._send(404, b"Not found", "text/plain")
                 return
             ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
@@ -76,12 +79,27 @@ def _make_handler(api: VaultPilotApi, gui_root: Path, assets_root: Path) -> type
             if method_name.startswith("_") or not hasattr(api, method_name):
                 self._send(404, b'{"ok":false,"message":"Unknown method"}', "application/json")
                 return
-            length = int(self.headers.get("Content-Length", "0") or 0)
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            payload = json.loads(raw.decode("utf-8"))
-            params = payload.get("params", []) if isinstance(payload, dict) else []
-            result = getattr(api, method_name)(*params)
-            self._send(200, json.dumps(result).encode("utf-8"), "application/json")
+            try:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+            except ValueError:
+                self._send(400, b'{"ok":false,"message":"Invalid Content-Length"}', "application/json")
+                return
+            if length < 0 or length > _MAX_BODY_BYTES:
+                self._send(413, b'{"ok":false,"message":"Payload too large"}', "application/json")
+                return
+            try:
+                raw = self.rfile.read(length) if length > 0 else b"{}"
+                payload = json.loads(raw.decode("utf-8"))
+                params = payload.get("params", []) if isinstance(payload, dict) else []
+                result = getattr(api, method_name)(*params)
+                self._send(200, json.dumps(result).encode("utf-8"), "application/json")
+            except ValueError as exc:
+                err_body = json.dumps({"ok": False, "message": str(exc)}).encode("utf-8")
+                self._send(400, err_body, "application/json")
+            except Exception as exc:
+                _LOGGER.debug("API call %s error: %s", method_name, exc)
+                err_body = json.dumps({"ok": False, "message": f"Operation error: {exc}"}).encode("utf-8")
+                self._send(500, err_body, "application/json")
 
     return VaultPilotHandler
 
@@ -196,8 +214,8 @@ def launch_desktop_gui(config_path: Path | None = None) -> int:
         "title": "VaultPilot",
         "url": url,
         "js_api": api,
-        "width": 1180,
-        "height": 760,
+        "width": 1220,
+        "height": 820,
         "min_size": (360, 560),
         "background_color": "#0b1120",
     }

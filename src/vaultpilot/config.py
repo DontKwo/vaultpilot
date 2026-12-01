@@ -34,7 +34,7 @@ REQUIRED_PROMPT_PLACEHOLDERS = ("{rel_path}", "{date_iso}", "{people}", "{transc
 
 @dataclass
 class AppConfig:
-    """Persistent configuration for pipeline stages, paths, and local models."""
+    """Persistent configuration for pipeline stages, server presets, and local models."""
 
     source_mode: str = "local"
     rclone_remote: str = ""
@@ -44,6 +44,7 @@ class AppConfig:
     immich_pg_dsn: str = ""
     immich_access_mode: str = "tailscale"
     immich_domain: str = ""
+    cloudflare_tunnel_token: str = ""
     backup_dir: str = ""
     ollama_url: str = "http://localhost:11434"
     vlm_model: str = "qwen3-vl:4b"
@@ -52,6 +53,9 @@ class AppConfig:
     whisper_model: str = "large-v3-turbo"
     enable_whisper: bool = True
     enable_lossless_jpeg: bool = False
+    write_exif_dates: bool = False
+    auto_mirror_backup: bool = False
+    autopilot_include_immich: bool = True
     prompts_file: str = ""
 
     def resolved_work_dir(self) -> Path:
@@ -79,14 +83,40 @@ def default_config_path() -> Path:
 
 
 def load_config(path: Path | None = None) -> AppConfig:
-    # Load YAML config into AppConfig, filling defaults for omitted fields.
+    # Load YAML config into AppConfig, filling defaults safely for omitted or malformed entries.
     target = path or default_config_path()
     if not target.is_file():
         return AppConfig()
-    raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+    try:
+        raw = yaml.safe_load(target.read_text(encoding="utf-8"))
+    except yaml.YAMLError:
+        return AppConfig()
+    if not isinstance(raw, dict):
+        return AppConfig()
     valid_keys = set(asdict(AppConfig()).keys())
     filtered: dict[str, Any] = {key: setting_val for key, setting_val in raw.items() if key in valid_keys}
     return AppConfig(**filtered)
+
+
+def apply_config_updates(cfg: AppConfig, updates: dict[str, Any]) -> AppConfig:
+    # Validate and apply typed settings updates to an AppConfig instance.
+    for key, value in updates.items():
+        if not hasattr(cfg, key):
+            continue
+        if key == "vlm_max_dim":
+            cfg.vlm_max_dim = max(256, min(2048, int(value)))
+        elif key == "vlm_num_ctx":
+            cfg.vlm_num_ctx = max(1024, min(32768, int(value)))
+        elif key == "ollama_url":
+            url_str = str(value).strip()
+            if url_str and not url_str.startswith(("http://", "https://")):
+                raise ValueError("ollama_url must start with http:// or https://")
+            cfg.ollama_url = url_str or "http://localhost:11434"
+        elif isinstance(getattr(cfg, key), bool):
+            setattr(cfg, key, bool(value))
+        else:
+            setattr(cfg, key, str(value).strip())
+    return cfg
 
 
 def save_config(cfg: AppConfig, path: Path | None = None) -> Path:
@@ -117,7 +147,12 @@ def load_prompts(cfg: AppConfig) -> dict[str, str]:
         data = {"version": "1", "system_prompt": DEFAULT_SYSTEM_PROMPT, "user_prompt": DEFAULT_USER_PROMPT}
         save_prompts(cfg, data["system_prompt"], data["user_prompt"], version="1")
         return data
-    raw = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
+    try:
+        raw = yaml.safe_load(target.read_text(encoding="utf-8"))
+    except yaml.YAMLError:
+        raw = {}
+    if not isinstance(raw, dict):
+        raw = {}
     return {
         "version": str(raw.get("version", "1")),
         "system_prompt": str(raw.get("system_prompt", DEFAULT_SYSTEM_PROMPT)),
@@ -137,3 +172,9 @@ def save_prompts(cfg: AppConfig, system_prompt: str, user_prompt: str, version: 
     tmp_file.write_text(yaml.safe_dump(payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
     tmp_file.replace(target)
     return target
+
+
+def reset_prompts(cfg: AppConfig) -> dict[str, str]:
+    # Reset local VLM prompt templates back to verified schema defaults.
+    save_prompts(cfg, DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT, version="1")
+    return {"version": "1", "system_prompt": DEFAULT_SYSTEM_PROMPT, "user_prompt": DEFAULT_USER_PROMPT}

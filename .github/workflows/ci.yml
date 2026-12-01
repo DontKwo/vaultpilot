@@ -54,7 +54,7 @@ jobs:
         id: ver
         shell: python
         run: |
-          import os, re, subprocess
+          import os, pathlib, re, subprocess
           subprocess.run(["git", "fetch", "--tags", "--force"], check=False)
           raw_tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
           semvers = []
@@ -62,7 +62,10 @@ jobs:
               m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", t.strip())
               if m:
                   semvers.append(tuple(int(x) for x in m.groups()))
-          base = max(semvers) if semvers else (0, 1, 0)
+          pyproj = pathlib.Path("pyproject.toml").read_text(encoding="utf-8")
+          pm = re.search(r'^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"', pyproj, re.M)
+          py_ver = tuple(int(x) for x in pm.groups()) if pm else (0, 1, 0)
+          base = max([py_ver, *semvers])
           next_ver = (base[0], base[1], base[2] + 1) if f"v{base[0]}.{base[1]}.{base[2]}" in raw_tags else base
           ver_str = f"{next_ver[0]}.{next_ver[1]}.{next_ver[2]}"
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:

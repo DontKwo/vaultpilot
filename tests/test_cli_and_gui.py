@@ -1,6 +1,8 @@
-"""Tests for CLI subcommands, HTTP GUI bridge, and --self-test verification."""
+"""Tests for 1-command CLI autopilot, HTTP GUI bridge security, and --self-test verification."""
 import json
 from pathlib import Path
+from unittest.mock import patch
+import urllib.error
 import urllib.request
 
 from vaultpilot.cli import main as cli_main
@@ -8,7 +10,7 @@ from vaultpilot.config import AppConfig, save_config
 from vaultpilot.gui.server import run_self_test, start_local_server
 
 
-def test_http_gui_bridge_serves_index_and_api(tmp_path: Path) -> None:
+def test_http_gui_bridge_serves_index_and_handles_errors(tmp_path: Path) -> None:
     cfg_path = tmp_path / "config.yaml"
     save_config(AppConfig(work_dir=str(tmp_path / "work")), cfg_path)
     server, url, _ = start_local_server(config_path=cfg_path)
@@ -27,6 +29,20 @@ def test_http_gui_bridge_serves_index_and_api(tmp_path: Path) -> None:
             state = json.loads(resp.read().decode("utf-8"))
         assert "preflight" in state
         assert state["telemetry"]["privacy_boundary"] == "sanitized_telemetry_only"
+
+        bad_req = urllib.request.Request(
+            f"{url}/api/save_settings",
+            data=json.dumps({"params": [{"ollama_url": "ftp://invalid"}]}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(bad_req, timeout=10)
+            raise AssertionError("Expected 400 on validation failure")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 400
+            err_json = json.loads(exc.read().decode("utf-8"))
+            assert err_json["ok"] is False
     finally:
         server.shutdown()
 
@@ -42,9 +58,20 @@ def test_self_test_writes_report(tmp_path: Path) -> None:
     assert report["findings"] == []
 
 
-def test_cli_supervisor_and_setup_json(tmp_path: Path, capsys) -> None:
+def test_cli_autopilot_one_command_and_supervisor_json(tmp_path: Path, capsys) -> None:
     cfg_path = tmp_path / "config.yaml"
-    save_config(AppConfig(work_dir=str(tmp_path / "work")), cfg_path)
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    save_config(AppConfig(archive_dir=str(archive), work_dir=str(tmp_path / "work"), enable_whisper=False), cfg_path)
+
+    with (
+        patch("vaultpilot.orchestrator.run_auto_setup", return_value={"ok": True, "install_results": []}),
+        patch("vaultpilot.orchestrator.run_full_pipeline", return_value={"audit": {"total": 0}}),
+    ):
+        code = cli_main(["--config", str(cfg_path), "autopilot", "--archive", str(archive), "--skip-immich"])
+    assert code == 0
+    _ = capsys.readouterr()
+
     assert cli_main(["--config", str(cfg_path), "setup"]) == 0
     setup_out = json.loads(capsys.readouterr().out)
     assert "tools" in setup_out

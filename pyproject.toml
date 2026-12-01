@@ -1,6 +1,6 @@
 [project]
 name = "vaultpilot"
-version = "0.2.0"
+version = "0.3.0"
 description = "Cross-platform local media archive orchestrator for Immich, Ollama vision tagging, Whisper transcripts, and sanitized AI supervision."
 readme = "README.md"
 license = "MIT"
@@ -10,13 +10,10 @@ authors = [
 requires-python = ">=3.11,<4.0"
 dependencies = [
     "Pillow>=10.0",
+    "pillow-heif>=0.18.0",
     "ImageHash>=4.3.1",
     "PyYAML>=6.0",
     "pywebview>=5.3",
-]
-
-[project.optional-dependencies]
-whisper = [
     "faster-whisper>=1.1.0",
 ]
 

@@ -30,10 +30,10 @@ VaultPilot turns an unindexed photo and video collection (whether already on a l
 
 ## How to Use
 
-1. **Preflight & Source**: Launch VaultPilot, choose **Local Folder** or **Cloud Pull via rclone**, and install missing local tools (`FFmpeg`, `ExifTool`, `Ollama`, `Docker Desktop`, optional `faster-whisper`) with one click.
-2. **Start Immich & Name Faces**: Open **3. Immich & Backup** to mount your archive read-only (`:ro`), browse at `http://localhost:2283`, and label recurring family faces in **Explore -> People**.
-3. **Run Local AI Pipeline**: Run audit/SHA-256 manifest, folder date inference, perceptual duplicate flagging, sequential Whisper speech transcripts, `qwen3-vl:4b` scene descriptions/OCR, and `.xmp` sidecar + SQLite FTS5 indexing.
-4. **Cloud AI Bridge (Optional)**: Let a cloud agent inspect progress or refine prompt templates strictly through `vaultpilot supervisor status` without ever reading media files, names, or transcripts.
+1. **1-Click GUI (`VaultPilot`)**: Open VaultPilot, pick your **Archive Folder** (plus optional **Backup Drive**), and click **Run Complete 1-Click Autopilot** on tab `0. 1-Click Autopilot`.
+2. **1-Command CLI (`vaultpilot autopilot`)**: Run `vaultpilot autopilot --archive "<folder>" --backup "<backup>" --mode tailscale --yes-system` to inspect drives, auto-install tools/models, start Immich + Tailscale HTTPS, transcribe videos, tag scenes, and verify backups in one shot.
+3. **Name Faces & Search**: Open the Immich Web UI (`http://localhost:2283` or your `https://*.ts.net` URL) to label people in **Explore -> People**, or search instantly inside **4. Search** by year, media type, person, object, OCR text, or speech transcript.
+4. **Cloud AI Bridge (Optional)**: Point an external cloud assistant strictly at `vaultpilot supervisor status` or `vaultpilot supervisor serve` (`127.0.0.1:8765`) for prompt tuning without exposing media paths or personal data.
 
 ---
 

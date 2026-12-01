@@ -1,4 +1,5 @@
 """Cross-platform drive inspection, safe format planning, and verified backup mirroring."""
+import ctypes
 import hashlib
 import json
 import logging
@@ -7,7 +8,9 @@ from pathlib import Path
 import platform
 import shutil
 import subprocess
-from typing import Any
+from typing import Any, Callable
+
+from vaultpilot.tools import build_tool_env, resolve_tool
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -17,6 +20,16 @@ def _normalize_drive_target(target: str) -> str:
     if platform.system().lower() == "windows" and len(clean) >= 2 and clean[1] == ":":
         return f"{clean[0].upper()}:"
     return clean.rstrip("/\\") or "/"
+
+
+def is_admin() -> bool:
+    # Check whether the current process has elevated OS administrator privileges.
+    if platform.system().lower() == "windows":
+        try:
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return False
+    return hasattr(os, "geteuid") and os.geteuid() == 0
 
 
 def is_system_target(target: str) -> bool:
@@ -59,9 +72,10 @@ def list_storage_volumes() -> list[dict[str, Any]]:
             return out
         except Exception as exc:
             _LOGGER.debug("Windows Get-Volume fallback: %s", exc)
-    elif sys_name == "linux" and shutil.which("lsblk"):
+    elif sys_name == "linux" and resolve_tool("lsblk"):
+        lsblk_bin = resolve_tool("lsblk") or "lsblk"
         try:
-            res = subprocess.run(["lsblk", "-J", "-b", "-o", "NAME,MOUNTPOINT,FSTYPE,SIZE,FSAVAIL,LABEL"], capture_output=True, text=True, timeout=10, check=False)
+            res = subprocess.run([lsblk_bin, "-J", "-b", "-o", "NAME,MOUNTPOINT,FSTYPE,SIZE,FSAVAIL,LABEL"], capture_output=True, text=True, timeout=10, check=False)
             data = json.loads(res.stdout or "{}")
             out = []
             for dev in data.get("blockdevices", []):
@@ -97,8 +111,8 @@ def list_storage_volumes() -> list[dict[str, Any]]:
     ]
 
 
-def evaluate_drive_health(target_path: str) -> dict[str, Any]:
-    # Inspect free space and filesystem warnings (FAT32 4 GB limit, exFAT Postgres rule).
+def evaluate_drive_health(target_path: str, immich_dir: str = "") -> dict[str, Any]:
+    # Inspect free space, FAT32 4 GB limit, and Immich Postgres exFAT safety.
     path = Path(target_path) if target_path else Path.cwd()
     anchor = path.drive or str(path.anchor or "/")
     volumes = list_storage_volumes()
@@ -108,15 +122,33 @@ def evaluate_drive_health(target_path: str) -> dict[str, Any]:
     if fs.upper() in {"FAT32", "MSDOS", "VFAT"}:
         warnings.append("FAT32 blocks video files over 4 GB. Format to NTFS (Windows), APFS (macOS), ext4 (Linux), or exFAT.")
     elif fs.upper() == "EXFAT":
-        warnings.append("exFAT works across Windows and macOS for media files, but keep Immich Postgres DB on an internal SSD.")
+        warnings.append("exFAT works cleanly across Windows and macOS for media files, but keep Immich Postgres DB on an internal SSD.")
+
+    if immich_dir:
+        im_path = Path(immich_dir)
+        im_anchor = im_path.drive or str(im_path.anchor or "/")
+        im_match = next((v for v in volumes if v["drive"].upper() == _normalize_drive_target(im_anchor).upper()), None)
+        im_fs = str(im_match["filesystem"]) if im_match else "unknown"
+        if im_fs.upper() in {"EXFAT", "FAT32", "MSDOS", "VFAT"}:
+            warnings.append(f"Immich folder ({im_dir}) is on {im_fs}; move Immich Compose/Postgres directory onto an internal SSD (NTFS/APFS/ext4).")
+
     probe = path if path.exists() else (path.parent if path.parent.exists() else Path.cwd())
     usage = shutil.disk_usage(probe)
     free_gb = round(usage.free / (1024**3), 2)
-    return {"target": target_path, "filesystem": fs, "free_gb": free_gb, "warnings": warnings, "volumes": volumes}
+    return {
+        "target": target_path,
+        "filesystem": fs,
+        "free_gb": free_gb,
+        "warnings": warnings,
+        "volumes": volumes,
+        "is_admin": is_admin(),
+    }
 
 
 def build_format_plan(drive_target: str, filesystem: str = "exfat", label: str = "VaultArchive") -> dict[str, Any]:
-    # Generate a guarded OS-native format command plus exact confirmation token without running it.
+    # Generate a guarded OS-native format command plus confirmation token without running it.
+    if not drive_target.strip():
+        return {"ok": False, "message": "Select a non-system target drive first."}
     norm = _normalize_drive_target(drive_target)
     if is_system_target(norm):
         return {"ok": False, "message": f"Blocked: {norm} is protected as a system volume."}
@@ -146,6 +178,7 @@ def build_format_plan(drive_target: str, filesystem: str = "exfat", label: str =
         "label": safe_label,
         "cmd": cmd,
         "confirm_token": f"FORMAT {norm}",
+        "requires_admin": sys_name == "windows" and not is_admin(),
     }
 
 
@@ -156,7 +189,7 @@ def execute_format_volume(
     confirm_token: str,
     confirmed: bool = False,
 ) -> dict[str, Any]:
-    # Execute volume formatting strictly after double confirmation and exact token match.
+    # Execute volume formatting strictly after double confirmation, token match, and admin check.
     plan = build_format_plan(drive_target, filesystem=filesystem, label=label)
     if not plan.get("ok"):
         return plan
@@ -166,7 +199,14 @@ def execute_format_volume(
             "message": f"Type exact token '{plan['confirm_token']}' and confirm before formatting.",
             "confirm_token": plan["confirm_token"],
         }
-    res = subprocess.run(plan["cmd"], capture_output=True, text=True, timeout=600, check=False)
+    if plan.get("requires_admin"):
+        return {
+            "ok": False,
+            "requires_admin": True,
+            "message": "Windows volume formatting requires Administrator privileges. Re-launch VaultPilot as Administrator or run the previewed PowerShell command in an elevated shell.",
+            "cmd": plan["cmd"],
+        }
+    res = subprocess.run(plan["cmd"], capture_output=True, text=True, timeout=600, check=False, env=build_tool_env())
     return {"ok": res.returncode == 0, "returncode": res.returncode, "stdout": res.stdout[-1200:], "stderr": res.stderr[-1200:]}
 
 
@@ -178,8 +218,13 @@ def _sha256_quick(path: Path) -> str:
     return h.hexdigest()
 
 
-def mirror_archive_backup(source_dir: Path, backup_dir: Path, verify_hashes: bool = False) -> dict[str, Any]:
-    # Mirror enriched media and sidecars cleanly to a backup drive using robocopy, rsync, or shutil.
+def mirror_archive_backup(
+    source_dir: Path,
+    backup_dir: Path,
+    verify_hashes: bool = False,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    # Mirror enriched media and sidecars cleanly to a backup drive with live telemetry.
     src = source_dir.resolve()
     dst = backup_dir.resolve()
     if not src.is_dir():
@@ -188,58 +233,73 @@ def mirror_archive_backup(source_dir: Path, backup_dir: Path, verify_hashes: boo
         return {"ok": False, "message": "Backup destination cannot be identical to or inside source folder."}
     dst.mkdir(parents=True, exist_ok=True)
 
+    src_files = [item for item in src.rglob("*") if item.is_file()]
+    total_files = len(src_files)
     sys_name = platform.system().lower()
     copied = 0
-    if sys_name == "windows" and shutil.which("robocopy"):
+    robocopy_bin = resolve_tool("robocopy") if sys_name == "windows" else None
+    rsync_bin = resolve_tool("rsync")
+
+    if on_progress:
+        on_progress(f"Mirroring {total_files} files from {src} to {dst}...")
+
+    if robocopy_bin:
         res = subprocess.run(
-            ["robocopy", str(src), str(dst), "/E", "/COPY:DAT", "/DCOPY:DAT", "/R:3", "/W:2", "/MT:8"],
+            [robocopy_bin, str(src), str(dst), "/E", "/COPY:DAT", "/DCOPY:DAT", "/R:3", "/W:2", "/MT:8"],
             capture_output=True,
             text=True,
             timeout=14400,
             check=False,
+            env=build_tool_env(),
         )
         ok = res.returncode <= 7
         method = "robocopy"
-    elif shutil.which("rsync"):
+        copied = total_files if ok else 0
+    elif rsync_bin:
         res = subprocess.run(
-            ["rsync", "-avh", f"{src}/", f"{dst}/"],
+            [rsync_bin, "-avh", f"{src}/", f"{dst}/"],
             capture_output=True,
             text=True,
             timeout=14400,
             check=False,
+            env=build_tool_env(),
         )
         ok = res.returncode == 0
         method = "rsync"
+        copied = total_files if ok else 0
     else:
-        for item in src.rglob("*"):
-            if not item.is_file():
-                continue
+        for idx, item in enumerate(src_files, start=1):
             rel = item.relative_to(src)
             target = dst / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             if not target.exists() or target.stat().st_size != item.stat().st_size:
                 shutil.copy2(item, target)
                 copied += 1
+            if on_progress and idx % 200 == 0:
+                on_progress(f"Mirror copy: checked {idx}/{total_files} files...")
         ok = True
         method = "python_copy2"
 
     mismatches: list[str] = []
     verified = 0
     if ok and verify_hashes:
-        for item in src.rglob("*"):
-            if not item.is_file():
-                continue
+        if on_progress:
+            on_progress(f"Verifying SHA-256 checksums across {total_files} mirrored files...")
+        for idx, item in enumerate(src_files, start=1):
             rel = item.relative_to(src)
             dst_file = dst / rel
             if not dst_file.is_file() or _sha256_quick(item) != _sha256_quick(dst_file):
                 mismatches.append(rel.as_posix())
             else:
                 verified += 1
+            if on_progress and idx % 200 == 0:
+                on_progress(f"SHA-256 verify: {idx}/{total_files} checked...")
         ok = len(mismatches) == 0
 
     return {
         "ok": ok,
         "method": method,
+        "total_source": total_files,
         "copied": copied,
         "verified": verified,
         "mismatches": mismatches[:20],

@@ -1,4 +1,4 @@
-"""Deterministic media auditing, date inference, duplicate detection, and XMP/FTS export."""
+"""Deterministic media auditing, date inference, duplicate detection, lossless JPEG pass, and XMP/FTS export."""
 import csv
 import hashlib
 import json
@@ -6,15 +6,18 @@ import logging
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
-from typing import Any
+from typing import Any, Callable
 from xml.sax.saxutils import escape
 
 import imagehash
+import pillow_heif
 from PIL import Image
 
-from vaultpilot.db import ArchiveDatabase
+from vaultpilot.db import ArchiveDatabase, wait_if_paused_or_stopped
+from vaultpilot.tools import build_tool_env, resolve_tool
+
+pillow_heif.register_heif_opener()
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,11 +48,16 @@ def compute_sha256(path: Path) -> str:
 
 
 def infer_date_from_path(rel_path: str) -> str:
-    # Infer YYYY-MM-DD from filename or parent folder names when EXIF date is missing.
+    # Infer YYYY-MM-DD from filename or parent folders including compact YYYYMMDD camera names.
     normalized = rel_path.replace("\\", "/")
     full_match = re.search(r"(19\d{2}|20\d{2})[-_](\d{2})[-_](\d{2})", normalized)
     if full_match:
         yr, mo, dy = full_match.groups()
+        if 1 <= int(mo) <= 12 and 1 <= int(dy) <= 31:
+            return f"{yr}-{mo}-{dy}"
+    compact_match = re.search(r"(?<!\d)(19\d{2}|20\d{2})(\d{2})(\d{2})(?!\d)", normalized)
+    if compact_match:
+        yr, mo, dy = compact_match.groups()
         if 1 <= int(mo) <= 12 and 1 <= int(dy) <= 31:
             return f"{yr}-{mo}-{dy}"
     ym_match = re.search(r"(19\d{2}|20\d{2})[-_](\d{2})(?!\d)", normalized)
@@ -64,7 +72,7 @@ def infer_date_from_path(rel_path: str) -> str:
 
 
 def _check_media_integrity(path: Path, media_type: str) -> bool:
-    # Verify non-empty file and decode header cleanly using Pillow or ffprobe.
+    # Verify non-empty file and decode header cleanly using Pillow (with HEIC) or ffprobe.
     if path.stat().st_size <= 0:
         return False
     if media_type == "image":
@@ -74,14 +82,16 @@ def _check_media_integrity(path: Path, media_type: str) -> bool:
             return True
         except Exception:
             return False
-    if media_type == "video" and shutil.which("ffprobe"):
+    ffprobe_bin = resolve_tool("ffprobe")
+    if media_type == "video" and ffprobe_bin:
         try:
             res = subprocess.run(
-                ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+                [ffprobe_bin, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
                 capture_output=True,
                 text=True,
                 timeout=15,
                 check=False,
+                env=build_tool_env(),
             )
             return res.returncode == 0
         except Exception:
@@ -89,27 +99,87 @@ def _check_media_integrity(path: Path, media_type: str) -> bool:
     return True
 
 
-def run_stage0_audit(archive_dir: Path, db: ArchiveDatabase, work_dir: Path) -> dict[str, int]:
-    # Walk archive, compute SHA-256 manifest, check corruption, and populate pipeline.db.
+def _lossless_jpeg_optimize(path: Path) -> bool:
+    # Optimize JPEG Huffman tables strictly losslessly using jpegtran when installed.
+    jpegtran = resolve_tool("jpegtran")
+    if not jpegtran or path.suffix.lower() not in {".jpg", ".jpeg"}:
+        return False
+    temp_jpeg = path.with_suffix(f"{path.suffix}.opt.tmp")
+    try:
+        res = subprocess.run(
+            [jpegtran, "-copy", "all", "-optimize", "-outfile", str(temp_jpeg), str(path)],
+            capture_output=True,
+            timeout=30,
+            check=False,
+            env=build_tool_env(),
+        )
+        if res.returncode == 0 and temp_jpeg.is_file() and 0 < temp_jpeg.stat().st_size < path.stat().st_size:
+            temp_jpeg.replace(path)
+            return True
+    except Exception as exc:
+        _LOGGER.debug("jpegtran optimize skipped on %s: %s", path.name, exc)
+    finally:
+        temp_jpeg.unlink(missing_ok=True)
+    return False
+
+
+def run_stage0_audit(
+    archive_dir: Path,
+    db: ArchiveDatabase,
+    work_dir: Path,
+    enable_lossless_jpeg: bool = False,
+    force_reaudit: bool = False,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, int]:
+    # Walk archive incrementally using (size, mtime_ns), verify headers, and save manifest.sha256.
+    existing = db.get_audit_index()
     manifest_lines: list[str] = []
     corrupt_rows: list[list[str]] = []
     total = 0
+    skipped_cached = 0
+    optimized_jpegs = 0
 
-    for root, _, files in os.walk(archive_dir):
-        for fname in sorted(files):
-            full = Path(root) / fname
-            media_type = classify_media_type(full)
-            if media_type == "other":
-                continue
-            rel = full.relative_to(archive_dir).as_posix()
-            sha = compute_sha256(full)
-            size_bytes = full.stat().st_size
-            healthy = _check_media_integrity(full, media_type)
-            db.upsert_audit_item(rel, sha, size_bytes, media_type, corrupt=not healthy)
-            manifest_lines.append(f"{sha}  {rel}")
-            if not healthy:
-                corrupt_rows.append([rel, media_type, str(size_bytes)])
-            total += 1
+    with db.batch_pipeline() as conn:
+        for root, _, files in os.walk(archive_dir):
+            for fname in sorted(files):
+                if wait_if_paused_or_stopped(db):
+                    break
+                full = Path(root) / fname
+                media_type = classify_media_type(full)
+                if media_type == "other":
+                    continue
+                rel = full.relative_to(archive_dir).as_posix()
+                stat_info = full.stat()
+                size_bytes = stat_info.st_size
+                mtime_ns = stat_info.st_mtime_ns
+                cached = existing.get(rel)
+
+                if (
+                    not force_reaudit
+                    and cached
+                    and cached["size_bytes"] == size_bytes
+                    and cached["mtime_ns"] == mtime_ns
+                    and cached["sha256"]
+                ):
+                    sha = str(cached["sha256"])
+                    healthy = not bool(cached["corrupt_flag"])
+                    skipped_cached += 1
+                else:
+                    healthy = _check_media_integrity(full, media_type)
+                    if healthy and enable_lossless_jpeg and _lossless_jpeg_optimize(full):
+                        stat_info = full.stat()
+                        size_bytes = stat_info.st_size
+                        mtime_ns = stat_info.st_mtime_ns
+                        optimized_jpegs += 1
+                    sha = compute_sha256(full)
+                    db.upsert_audit_item(rel, sha, size_bytes, media_type, corrupt=not healthy, mtime_ns=mtime_ns, conn=conn)
+
+                manifest_lines.append(f"{sha}  {rel}")
+                if not healthy:
+                    corrupt_rows.append([rel, media_type, str(size_bytes)])
+                total += 1
+                if on_progress and total % 250 == 0:
+                    on_progress(f"Stage 0 audit: {total} files scanned ({skipped_cached} cached)...")
 
     manifest_tmp = work_dir / "manifest.sha256.tmp"
     manifest_tmp.write_text("\n".join(manifest_lines) + ("\n" if manifest_lines else ""), encoding="utf-8")
@@ -121,12 +191,32 @@ def run_stage0_audit(archive_dir: Path, db: ArchiveDatabase, work_dir: Path) -> 
         writer.writerow(["rel_path", "media_type", "size_bytes"])
         writer.writerows(corrupt_rows)
     corrupt_tmp.replace(work_dir / "corrupt_report.csv")
-    return {"total": total, "corrupt": len(corrupt_rows)}
+    return {"total": total, "corrupt": len(corrupt_rows), "cached": skipped_cached, "optimized_jpeg": optimized_jpegs}
 
 
-def _read_embedded_date(path: Path) -> str:
-    # Read DateTimeOriginal or CreateDate via ExifTool JSON if available.
-    exiftool_bin = shutil.which("exiftool")
+def _read_pillow_exif_date(path: Path) -> str:
+    try:
+        with Image.open(path) as img:
+            exif = img.getexif()
+            for tag_id in (36867, 36868, 306):
+                raw_val = exif.get(tag_id)
+                if not raw_val:
+                    continue
+                match = re.match(r"(\d{4})[:\-](\d{2})[:\-](\d{2})", str(raw_val).strip())
+                if match and int(match.group(1)) >= 1990:
+                    return f"{match.group(1)}-{match.group(2)}-{match.group(3)}"
+    except Exception:
+        return ""
+    return ""
+
+
+def _read_embedded_date(path: Path, media_type: str = "image") -> str:
+    # Read embedded EXIF timestamp in-RAM for images, falling back to ExifTool for video/metadata.
+    if media_type == "image":
+        fast = _read_pillow_exif_date(path)
+        if fast:
+            return fast
+    exiftool_bin = resolve_tool("exiftool")
     if not exiftool_bin:
         return ""
     try:
@@ -136,6 +226,7 @@ def _read_embedded_date(path: Path) -> str:
             text=True,
             timeout=10,
             check=False,
+            env=build_tool_env(),
         )
         if res.returncode != 0 or not res.stdout.strip():
             return ""
@@ -149,81 +240,141 @@ def _read_embedded_date(path: Path) -> str:
     return ""
 
 
-def _write_embedded_date(path: Path, date_iso: str) -> None:
+def _write_embedded_date(path: Path, date_iso: str) -> bool:
     # Backfill DateTimeOriginal/CreateDate via ExifTool when missing.
-    exiftool_bin = shutil.which("exiftool")
+    exiftool_bin = resolve_tool("exiftool")
     if not exiftool_bin or not date_iso:
-        return
+        return False
     exif_ts = f"{date_iso.replace('-', ':')} 12:00:00"
-    subprocess.run(
+    res = subprocess.run(
         [exiftool_bin, "-overwrite_original", f"-DateTimeOriginal={exif_ts}", f"-CreateDate={exif_ts}", str(path)],
         capture_output=True,
         text=True,
         timeout=15,
         check=False,
+        env=build_tool_env(),
     )
+    return res.returncode == 0
 
 
-def run_stage1_dates(archive_dir: Path, db: ArchiveDatabase, write_exif: bool = False) -> dict[str, int]:
+def run_stage1_dates(
+    archive_dir: Path,
+    db: ArchiveDatabase,
+    write_exif: bool = False,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, int]:
     # Normalize missing dates from embedded EXIF or folder/filename inference.
     rows = db.list_pending_dates()
     updated = 0
-    for row in rows:
-        rel = str(row["rel_path"])
-        full = archive_dir / rel
-        embedded = _read_embedded_date(full)
-        if embedded:
-            db.set_date_info(rel, date_iso=embedded, date_source="exif")
-            updated += 1
-            continue
-        inferred = infer_date_from_path(rel)
-        if inferred and write_exif:
-            _write_embedded_date(full, inferred)
-        source = "path" if inferred else "unknown"
-        db.set_date_info(rel, date_iso=inferred, date_source=source)
-        updated += 1
+    with db.batch_pipeline() as conn:
+        for row in rows:
+            if wait_if_paused_or_stopped(db):
+                break
+            rel = str(row["rel_path"])
+            full = archive_dir / rel
+            media_type = str(row["media_type"] or "image")
+            embedded = _read_embedded_date(full, media_type=media_type)
+            if embedded:
+                db.set_date_info(rel, date_iso=embedded, date_source="exif", conn=conn)
+                updated += 1
+            else:
+                inferred = infer_date_from_path(rel)
+                if inferred and write_exif:
+                    _write_embedded_date(full, inferred)
+                source = "path" if inferred else "unknown"
+                db.set_date_info(rel, date_iso=inferred, date_source=source, conn=conn)
+                updated += 1
+            if on_progress and updated % 250 == 0:
+                on_progress(f"Stage 1 dates: normalized {updated}/{len(rows)} files...")
     return {"dated": updated}
 
 
-def run_stage2_dupes(archive_dir: Path, db: ArchiveDatabase, work_dir: Path) -> dict[str, int]:
+def _cluster_visual_phashes(entries: list[tuple[str, str]], max_distance: int = 4) -> list[list[tuple[str, str]]]:
+    # Group perceptual hashes within Hamming distance threshold without re-reading disk images.
+    parsed: list[tuple[str, str, imagehash.ImageHash]] = []
+    for rel, hstr in entries:
+        try:
+            parsed.append((rel, hstr, imagehash.hex_to_hash(hstr)))
+        except Exception:
+            continue
+
+    used = [False] * len(parsed)
+    clusters: list[list[tuple[str, str]]] = []
+    for i, (rel_i, hex_i, hash_i) in enumerate(parsed):
+        if used[i]:
+            continue
+        group = [(rel_i, hex_i)]
+        for j in range(i + 1, len(parsed)):
+            if used[j]:
+                continue
+            if (hash_i - parsed[j][2]) <= max_distance:
+                used[j] = True
+                group.append((parsed[j][0], parsed[j][1]))
+        if len(group) > 1:
+            used[i] = True
+            clusters.append(group)
+    return clusters
+
+
+def run_stage2_dupes(
+    archive_dir: Path,
+    db: ArchiveDatabase,
+    work_dir: Path,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, int]:
     # Detect exact SHA-256 and near-identical image pHash groups without deleting files.
     rows = db.list_healthy_items()
     by_sha: dict[str, list[str]] = {}
-    by_phash: dict[str, list[str]] = {}
+    phash_entries: list[tuple[str, str]] = []
+    new_hashes: dict[str, str] = {}
 
-    for row in rows:
+    for idx, row in enumerate(rows, start=1):
+        if wait_if_paused_or_stopped(db):
+            break
         rel = str(row["rel_path"])
         sha = str(row["sha256"])
         if sha:
             by_sha.setdefault(sha, []).append(rel)
         if row["media_type"] == "image":
-            try:
-                with Image.open(archive_dir / rel) as img:
-                    phash = str(imagehash.phash(img))
-                by_phash.setdefault(phash, []).append(rel)
-            except Exception as exc:
-                _LOGGER.debug("pHash failed for %s: %s", rel, exc)
+            phash = str(row.get("phash_hex") or "")
+            if not phash:
+                try:
+                    with Image.open(archive_dir / rel) as img:
+                        phash = str(imagehash.phash(img))
+                    new_hashes[rel] = phash
+                except Exception as exc:
+                    _LOGGER.debug("pHash failed for %s: %s", rel, exc)
+            if phash:
+                phash_entries.append((rel, phash))
+        if on_progress and idx % 250 == 0:
+            on_progress(f"Stage 2 duplicates: hashed {idx}/{len(rows)} items...")
 
     report_rows: list[list[str]] = []
     dup_groups = 0
+    assigned: dict[str, str] = {}
+
     for sha, paths in by_sha.items():
         if len(paths) > 1:
             dup_groups += 1
             gid = f"exact-{dup_groups}"
             for path in paths:
-                db.set_dup_info(path, dup_group=gid)
+                assigned[path] = gid
                 report_rows.append([gid, "exact_sha256", path, sha])
 
-    for phash, paths in by_phash.items():
-        if len(paths) > 1:
-            dup_groups += 1
-            gid = f"visual-{dup_groups}"
-            for path in paths:
-                report_rows.append([gid, "visual_phash", path, phash])
+    for group in _cluster_visual_phashes(phash_entries, max_distance=4):
+        dup_groups += 1
+        gid = f"visual-{dup_groups}"
+        for path, hstr in group:
+            assigned.setdefault(path, gid)
+            report_rows.append([gid, "visual_phash", path, hstr])
 
-    for row in rows:
-        if not row["duped"]:
-            db.set_dup_info(str(row["rel_path"]), dup_group="")
+    with db.batch_pipeline() as conn:
+        for row in rows:
+            rel = str(row["rel_path"])
+            gid = assigned.get(rel, "")
+            hstr = new_hashes.get(rel, "")
+            if gid or hstr or not row["duped"]:
+                db.set_dup_info(rel, dup_group=gid, phash_hex=hstr, conn=conn)
 
     tmp_csv = work_dir / "duplicates_report.csv.tmp"
     with tmp_csv.open("w", newline="", encoding="utf-8") as handle:
@@ -278,43 +429,54 @@ def build_xmp_sidecar_xml(
     )
 
 
-def run_stage5_xmp_and_fts(archive_dir: Path, db: ArchiveDatabase) -> dict[str, int]:
-    # Atomically write <file>.<ext>.xmp sidecars and refresh archive_index.db FTS5 rows.
-    rows = db.list_exportable_items()
+def run_stage5_xmp_and_fts(
+    archive_dir: Path,
+    db: ArchiveDatabase,
+    force_all: bool = False,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, int]:
+    # Atomically write dirty <file>.<ext>.xmp sidecars and refresh archive_index.db FTS5 rows.
+    rows = db.list_exportable_items(force_all=force_all)
     written = 0
-    for row in rows:
-        rel = str(row["rel_path"])
-        media_path = archive_dir / rel
-        if not media_path.exists():
-            continue
-        people: list[str] = json.loads(row["people_json"] or "[]")
-        vlm_data: dict[str, Any] = json.loads(row["vlm_json"] or "{}")
-        transcript = str(row["transcript_text"] or "")
-        date_iso = str(row["date_iso"] or "")
+    with db.batch_pipeline() as conn:
+        for row in rows:
+            if wait_if_paused_or_stopped(db):
+                break
+            rel = str(row["rel_path"])
+            media_path = archive_dir / rel
+            if not media_path.exists():
+                continue
+            people: list[str] = json.loads(row["people_json"] or "[]")
+            vlm_data: dict[str, Any] = json.loads(row["vlm_json"] or "{}")
+            transcript = str(row["transcript_text"] or "")
+            date_iso = str(row["date_iso"] or "")
+            media_type = str(row["media_type"] or "image")
 
-        desc_parts = [str(vlm_data.get("summary", "")).strip(), str(vlm_data.get("detailed_description", "")).strip()]
-        ocr_list = [str(x).strip() for x in vlm_data.get("ocr_text", []) if str(x).strip()]
-        if ocr_list:
-            desc_parts.append("OCR: " + "; ".join(ocr_list))
-        if transcript.strip():
-            desc_parts.append("Transcript: " + transcript.strip()[:1200])
-        full_desc = "\n".join(part for part in desc_parts if part)
+            desc_parts = [str(vlm_data.get("summary", "")).strip(), str(vlm_data.get("detailed_description", "")).strip()]
+            ocr_list = [str(x).strip() for x in vlm_data.get("ocr_text", []) if str(x).strip()]
+            if ocr_list:
+                desc_parts.append("OCR: " + "; ".join(ocr_list))
+            if transcript.strip():
+                desc_parts.append("Transcript: " + transcript.strip()[:1200])
+            full_desc = "\n".join(part for part in desc_parts if part)
 
-        flat_tags = sorted({str(t).strip().lower() for t in vlm_data.get("tags", []) if str(t).strip()} | {p.lower() for p in people})
-        hier_tags = [f"People|{p}" for p in people]
-        if date_iso[:4].isdigit():
-            hier_tags.append(f"Year|{date_iso[:4]}")
-        ev = str(vlm_data.get("event_type", "")).strip()
-        if ev and ev != "unknown":
-            hier_tags.append(f"Event|{ev}")
+            flat_tags = sorted({str(t).strip().lower() for t in vlm_data.get("tags", []) if str(t).strip()} | {p.lower() for p in people})
+            hier_tags = [f"People|{p}" for p in people]
+            if date_iso[:4].isdigit():
+                hier_tags.append(f"Year|{date_iso[:4]}")
+            ev = str(vlm_data.get("event_type", "")).strip()
+            if ev and ev != "unknown":
+                hier_tags.append(f"Event|{ev}")
 
-        xml_text = build_xmp_sidecar_xml(full_desc, flat_tags, hier_tags, date_iso)
-        sidecar_path = Path(f"{media_path}.xmp")
-        tmp_path = Path(f"{media_path}.xmp.tmp")
-        tmp_path.write_text(xml_text, encoding="utf-8")
-        tmp_path.replace(sidecar_path)
+            xml_text = build_xmp_sidecar_xml(full_desc, flat_tags, hier_tags, date_iso)
+            sidecar_path = Path(f"{media_path}.xmp")
+            tmp_path = Path(f"{media_path}.xmp.tmp")
+            tmp_path.write_text(xml_text, encoding="utf-8")
+            tmp_path.replace(sidecar_path)
 
-        db.upsert_fts_entry(rel, date_iso, people, vlm_data, transcript)
-        db.set_xmp_done(rel)
-        written += 1
+            db.upsert_fts_entry(rel, date_iso, people, vlm_data, transcript, media_type=media_type)
+            db.set_xmp_done(rel, conn=conn)
+            written += 1
+            if on_progress and written % 250 == 0:
+                on_progress(f"Stage 5 XMP & Search Index: exported {written}/{len(rows)} items...")
     return {"xmp_written": written}

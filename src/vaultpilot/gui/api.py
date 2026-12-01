@@ -1,17 +1,19 @@
-"""Desktop PyWebView JS bridge and shared application controller for VaultPilot."""
+"""Desktop PyWebView JS bridge and shared non-blocking application controller for VaultPilot."""
 from dataclasses import asdict
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+import platform
+import subprocess
 import threading
-from typing import Any
+from typing import Any, Callable
 
 import webview
 
-from vaultpilot.config import load_config, load_prompts, save_config, save_prompts
+from vaultpilot.config import apply_config_updates, load_config, load_prompts, reset_prompts, save_config, save_prompts
 from vaultpilot.db import ArchiveDatabase
-from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, start_immich_stack
-from vaultpilot.orchestrator import run_full_pipeline
-from vaultpilot.preflight import execute_install_step, inspect_tools, run_auto_setup
+from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, probe_immich_health, start_immich_stack
+from vaultpilot.orchestrator import run_autopilot, run_full_pipeline
+from vaultpilot.preflight import apply_recommended_models, execute_install_step, inspect_tools, run_auto_setup
 from vaultpilot.storage import build_format_plan, evaluate_drive_health, execute_format_volume, mirror_archive_backup
 from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge
 
@@ -21,20 +23,51 @@ class VaultPilotApi:
 
     def __init__(self, config_path: Path | None = None) -> None:
         self._config_path = config_path
-        self._lock = threading.Lock()
-        self._logs: list[str] = []
+        self._lock = threading.RLock()
+        self._logs: dict[str, list[str]] = {"autopilot": [], "setup": [], "pipeline": [], "storage": []}
         self._worker: threading.Thread | None = None
+        self._active_job: str = ""
+        self._last_job_result: dict[str, Any] = {}
         self._bridge_server: ThreadingHTTPServer | None = None
         self._bridge_url: str = ""
 
-    def _append_log(self, line: str) -> None:
+    def _append_log(self, channel: str, line: str) -> None:
         with self._lock:
-            self._logs.append(line)
-            if len(self._logs) > 400:
-                self._logs = self._logs[-250:]
+            buf = self._logs.setdefault(channel, [])
+            buf.append(line)
+            if len(buf) > 400:
+                self._logs[channel] = buf[-250:]
+
+    def _launch_worker(self, channel: str, target_fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        with self._lock:
+            if self._worker is not None and self._worker.is_alive():
+                return {"ok": False, "message": f"Another background task ({self._active_job}) is already running."}
+            self._logs[channel] = []
+            self._active_job = channel
+            self._last_job_result = {}
+
+        def _runner() -> None:
+            try:
+                res = target_fn()
+                with self._lock:
+                    self._last_job_result = {"channel": channel, **res}
+                self._append_log(channel, f"Completed ({channel}).")
+            except Exception as exc:
+                with self._lock:
+                    self._last_job_result = {"channel": channel, "ok": False, "message": str(exc)}
+                self._append_log(channel, f"Stopped with error: {exc}")
+            finally:
+                with self._lock:
+                    self._active_job = ""
+
+        worker = threading.Thread(target=_runner, daemon=True)
+        with self._lock:
+            self._worker = worker
+        worker.start()
+        return {"ok": True, "started": True, "channel": channel}
 
     def get_state(self) -> dict[str, Any]:
-        # Return configuration, prompts, preflight, drive health, Tailscale, and sanitized metrics.
+        # Return configuration, prompts, preflight, Immich/Tailscale health, logs, and recovery status.
         cfg = load_config(self._config_path)
         preflight = inspect_tools(
             source_mode=cfg.source_mode,
@@ -45,32 +78,49 @@ class VaultPilotApi:
         )
         prompts = load_prompts(cfg)
         telemetry = get_sanitized_status(cfg)
+        facets = ArchiveDatabase(cfg.resolved_work_dir()).get_search_facets()
+        tailscale = get_tailscale_status()
+        immich_healthy = probe_immich_health("http://127.0.0.1:2283", timeout_sec=0.4)
         with self._lock:
-            logs = list(self._logs[-80:])
+            logs_snap = {k: list(v[-80:]) for k, v in self._logs.items()}
             running = self._worker is not None and self._worker.is_alive()
+            active_job = self._active_job
+            last_result = dict(self._last_job_result)
             bridge_url = self._bridge_url
+        crash_recovery = (not running) and telemetry.get("stage", "idle") not in {"idle"}
         return {
             "config": asdict(cfg),
             "preflight": preflight,
             "prompts": prompts,
             "telemetry": telemetry,
-            "tailscale": get_tailscale_status(),
+            "facets": facets,
+            "tailscale": tailscale,
+            "immich_healthy": immich_healthy,
             "bridge_url": bridge_url,
             "running": running,
-            "logs": logs,
+            "active_job": active_job,
+            "crash_recovery": crash_recovery,
+            "last_job_result": last_result,
+            "logs_by_channel": logs_snap,
+            "logs": logs_snap.get("pipeline") or logs_snap.get("autopilot") or logs_snap.get("setup") or [],
         }
 
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
-        # Persist user configuration changes to YAML.
+        # Validate and persist user configuration changes to YAML.
         cfg = load_config(self._config_path)
-        for key, value in payload.items():
-            if hasattr(cfg, key):
-                setattr(cfg, key, value)
+        apply_config_updates(cfg, payload)
         saved_to = save_config(cfg, self._config_path)
         return {"ok": True, "config_path": str(saved_to), "config": asdict(cfg)}
 
+    def apply_hardware_defaults(self) -> dict[str, Any]:
+        # Apply VRAM-matched Ollama and Whisper model recommendations onto saved config.
+        cfg = load_config(self._config_path)
+        apply_recommended_models(cfg)
+        save_config(cfg, self._config_path)
+        return {"ok": True, "config": asdict(cfg)}
+
     def browse_folder(self, initial_dir: str = "") -> dict[str, Any]:
-        # Open native folder picker inside PyWebView, falling back gracefully in headless browsers.
+        # Open native folder picker inside PyWebView, falling back cleanly in headless browsers.
         if not webview.windows:
             return {"ok": False, "headless": True, "message": "Enter folder path directly in headless mode."}
         dialog_mode = webview.FileDialog.FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
@@ -84,10 +134,16 @@ class VaultPilotApi:
         # Validate and save local AI prompt templates.
         cfg = load_config(self._config_path)
         path = save_prompts(cfg, system_prompt=system_prompt, user_prompt=user_prompt, version=version)
-        return {"ok": True, "prompts_file": str(path)}
+        return {"ok": True, "prompts_file": path.name}
+
+    def reset_prompt_templates(self) -> dict[str, Any]:
+        # Restore local VLM prompt templates back to defaults.
+        cfg = load_config(self._config_path)
+        data = reset_prompts(cfg)
+        return {"ok": True, **data}
 
     def install_tool(self, tool_name: str, confirmed_system: bool = False) -> dict[str, Any]:
-        # Execute a single preflight dependency install step with explicit system confirmation.
+        # Execute a preflight dependency install step in a background thread so UI stays responsive.
         cfg = load_config(self._config_path)
         info = inspect_tools(
             source_mode=cfg.source_mode,
@@ -98,38 +154,58 @@ class VaultPilotApi:
         )
         for step in info["install_plan"]:
             if step["tool"] == tool_name:
-                return execute_install_step(step, confirmed=confirmed_system)
+                if step.get("requires_confirm") and not confirmed_system:
+                    return {"ok": False, "message": "Enable system-level installs checkbox first."}
+
+                def _run() -> dict[str, Any]:
+                    self._append_log("setup", f"Installing {step['label']}...")
+                    return execute_install_step(step, confirmed=confirmed_system)
+
+                return self._launch_worker("setup", _run)
         return {"ok": False, "message": f"No pending install step for {tool_name}"}
 
     def auto_setup_all(self, confirmed_system: bool = False) -> dict[str, Any]:
-        # Install all missing dependencies and pull Ollama + Whisper models synchronously.
+        # Synchronous helper preserved for CLI/direct Python verification.
         cfg = load_config(self._config_path)
-        return run_auto_setup(cfg, confirmed_system=confirmed_system, on_progress=self._append_log)
+        return run_auto_setup(cfg, confirmed_system=confirmed_system, on_progress=lambda m: self._append_log("setup", m))
 
     def start_auto_setup(self, confirmed_system: bool = False) -> dict[str, Any]:
         # Run full tool installation and model downloads in a background worker thread.
-        with self._lock:
-            if self._worker is not None and self._worker.is_alive():
-                return {"ok": False, "message": "Another background task is already running."}
-            self._logs.clear()
-
         cfg = load_config(self._config_path)
+        return self._launch_worker(
+            "setup",
+            lambda: run_auto_setup(cfg, confirmed_system=confirmed_system, on_progress=lambda m: self._append_log("setup", m)),
+        )
 
-        def _worker_fn() -> None:
-            try:
-                res = run_auto_setup(cfg, confirmed_system=confirmed_system, on_progress=self._append_log)
-                self._append_log(f"Auto-setup finished (ok={res.get('ok')}).")
-            except Exception as exc:
-                self._append_log(f"Auto-setup stopped with error: {exc}")
-
-        worker = threading.Thread(target=_worker_fn, daemon=True)
-        with self._lock:
-            self._worker = worker
-        worker.start()
-        return {"ok": True, "started": True}
+    def start_autopilot(
+        self,
+        payload: dict[str, Any] | None = None,
+        confirmed_system: bool = False,
+        include_immich: bool = True,
+        include_backup: bool = False,
+        verify_backup: bool = True,
+    ) -> dict[str, Any]:
+        # Save latest UI inputs and launch complete end-to-end Autopilot in a background worker.
+        cfg = load_config(self._config_path)
+        if payload:
+            apply_config_updates(cfg, payload)
+            save_config(cfg, self._config_path)
+        if not cfg.archive_dir:
+            return {"ok": False, "message": "Select an Archive Folder first before running Autopilot."}
+        return self._launch_worker(
+            "autopilot",
+            lambda: run_autopilot(
+                cfg,
+                confirmed_system=confirmed_system,
+                include_immich=include_immich,
+                include_backup=include_backup,
+                verify_backup=verify_backup,
+                on_event=lambda m: self._append_log("autopilot", m),
+            ),
+        )
 
     def setup_immich(self, start_now: bool = False) -> dict[str, Any]:
-        # Generate Immich Docker Compose (:ro) with configured access mode and optionally start containers.
+        # Generate Immich compose immediately or start containers asynchronously without UI freeze.
         cfg = load_config(self._config_path)
         if not cfg.archive_dir:
             return {"ok": False, "message": "Set archive folder path first."}
@@ -138,24 +214,30 @@ class VaultPilotApi:
         files = generate_immich_files(
             cfg.resolved_immich_dir(),
             Path(cfg.archive_dir),
-            use_nvidia=use_nvidia,
+            use_nvidia=None if use_nvidia else False,
             access_mode=cfg.immich_access_mode,
             domain=cfg.immich_domain,
+            cloudflare_token=cfg.cloudflare_tunnel_token,
         )
         if not start_now:
             return {"ok": True, "files": files}
-        started = start_immich_stack(cfg.resolved_immich_dir())
-        return {"ok": bool(started.get("ok")), "files": files, "stack": started}
+
+        def _start() -> dict[str, Any]:
+            self._append_log("storage", "Starting Immich Docker containers (:ro archive mount)...")
+            stack = start_immich_stack(cfg.resolved_immich_dir())
+            return {"ok": bool(stack.get("ok")), "files": files, "stack": stack}
+
+        return self._launch_worker("storage", _start)
 
     def enable_tailscale(self) -> dict[str, Any]:
         # Publish local Immich instance over encrypted Tailscale Serve HTTPS URL.
         return enable_tailscale_serve(2283)
 
     def inspect_storage(self, path_str: str = "") -> dict[str, Any]:
-        # Return mounted volumes, filesystem types, free space, and drive health warnings.
+        # Return mounted volumes, filesystem types, free space, and Immich/media drive health warnings.
         cfg = load_config(self._config_path)
         target = path_str or cfg.archive_dir or "."
-        return evaluate_drive_health(target)
+        return evaluate_drive_health(target, immich_dir=str(cfg.resolved_immich_dir()))
 
     def format_drive(
         self,
@@ -171,11 +253,19 @@ class VaultPilotApi:
         return execute_format_volume(drive_target, filesystem, label, confirm_token, confirmed=True)
 
     def mirror_backup(self, backup_dir: str, verify_hashes: bool = False) -> dict[str, Any]:
-        # Copy enriched archive and XMP sidecars cleanly to backup drive.
+        # Mirror enriched archive cleanly to backup drive inside non-blocking worker thread.
         cfg = load_config(self._config_path)
         if not cfg.archive_dir or not backup_dir:
             return {"ok": False, "message": "Both archive folder and backup folder are required."}
-        return mirror_archive_backup(Path(cfg.archive_dir), Path(backup_dir), verify_hashes=verify_hashes)
+        return self._launch_worker(
+            "storage",
+            lambda: mirror_archive_backup(
+                Path(cfg.archive_dir),
+                Path(backup_dir),
+                verify_hashes=verify_hashes,
+                on_progress=lambda m: self._append_log("storage", m),
+            ),
+        )
 
     def toggle_supervisor_bridge(self, port: int = 8765) -> dict[str, Any]:
         # Start or stop local-only HTTP airgap bridge exposing zero media or user file paths.
@@ -191,37 +281,48 @@ class VaultPilotApi:
             self._bridge_url = url
         return {"ok": True, "running": True, "bridge_url": url}
 
-    def start_pipeline(self, stages: list[str] | None = None, write_exif: bool = False) -> dict[str, Any]:
+    def start_pipeline(self, stages: list[str] | None = None, write_exif: bool | None = None) -> dict[str, Any]:
         # Start pipeline orchestrator in a background daemon thread.
-        with self._lock:
-            if self._worker is not None and self._worker.is_alive():
-                return {"ok": False, "message": "Pipeline is already running."}
-            self._logs.clear()
-
         cfg = load_config(self._config_path)
         if not cfg.archive_dir:
             return {"ok": False, "message": "Set target archive directory before starting."}
-
-        def _worker_fn() -> None:
-            try:
-                run_full_pipeline(cfg, stages=stages, write_exif=write_exif, on_event=self._append_log)
-            except Exception as exc:
-                self._append_log(f"Pipeline stopped with error: {exc}")
-
-        worker = threading.Thread(target=_worker_fn, daemon=True)
-        with self._lock:
-            self._worker = worker
-        worker.start()
-        return {"ok": True}
+        exif_flag = cfg.write_exif_dates if write_exif is None else bool(write_exif)
+        return self._launch_worker(
+            "pipeline",
+            lambda: run_full_pipeline(
+                cfg,
+                stages=stages,
+                write_exif=exif_flag,
+                on_event=lambda m: self._append_log("pipeline", m),
+            ),
+        )
 
     def control_pipeline(self, action: str) -> dict[str, Any]:
-        # Pause, resume, or stop active pipeline stages.
+        # Pause, resume, stop, retry failed items, or reset idle control flags.
         cfg = load_config(self._config_path)
         return {"ok": True, "control": apply_control_action(cfg, action)}
 
-    def search_archive(self, query: str, limit: int = 40) -> dict[str, Any]:
-        # Query local SQLite FTS5 index for instant matching items.
+    def search_archive(self, query: str, limit: int = 40, year: str = "", media_type: str = "") -> dict[str, Any]:
+        # Query local SQLite FTS5 index with optional year/type filters and facet lists.
         cfg = load_config(self._config_path)
         db = ArchiveDatabase(cfg.resolved_work_dir())
-        results = db.search_fts(query, limit=limit)
-        return {"ok": True, "count": len(results), "results": results}
+        results = db.search_fts(query, limit=limit, year=year, media_type=media_type)
+        return {"ok": True, "count": len(results), "results": results, "facets": db.get_search_facets()}
+
+    def open_media_location(self, rel_path: str) -> dict[str, Any]:
+        # Reveal a searched local archive item inside OS Explorer/Finder cleanly.
+        cfg = load_config(self._config_path)
+        if not cfg.archive_dir:
+            return {"ok": False, "message": "Archive folder not configured."}
+        root = Path(cfg.archive_dir).resolve()
+        target = (root / rel_path).resolve()
+        if not target.is_relative_to(root) or not target.exists():
+            return {"ok": False, "message": "File is missing from archive."}
+        sys_name = platform.system().lower()
+        if sys_name == "windows":
+            subprocess.Popen(["explorer", "/select,", str(target)])
+        elif sys_name == "darwin":
+            subprocess.Popen(["open", "-R", str(target)])
+        else:
+            subprocess.Popen(["xdg-open", str(target.parent)])
+        return {"ok": True}

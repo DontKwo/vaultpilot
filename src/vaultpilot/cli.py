@@ -1,22 +1,59 @@
-"""Unified CLI and desktop launcher entrypoint for VaultPilot."""
+"""Unified CLI, one-command Autopilot, and desktop launcher entrypoint for VaultPilot."""
 import argparse
 import json
 from pathlib import Path
 import sys
 import time
 
-from vaultpilot.config import AppConfig, load_config, load_prompts, save_config, save_prompts
+from vaultpilot.config import AppConfig, load_config, load_prompts, reset_prompts, save_config, save_prompts
 from vaultpilot.db import ArchiveDatabase
 from vaultpilot.gui.server import capture_screenshot, launch_desktop_gui, run_self_test, start_local_server
 from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, start_immich_stack
-from vaultpilot.orchestrator import run_full_pipeline
-from vaultpilot.preflight import execute_install_step, inspect_tools, run_auto_setup
+from vaultpilot.orchestrator import run_autopilot, run_full_pipeline
+from vaultpilot.preflight import apply_recommended_models, execute_install_step, inspect_tools, run_auto_setup
 from vaultpilot.storage import build_format_plan, evaluate_drive_health, execute_format_volume, mirror_archive_backup
 from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge
 
 
-def _cmd_setup(cfg: AppConfig, args: argparse.Namespace) -> int:
-    # Inspect environment, optionally install missing prerequisites, and pull models.
+def _cmd_autopilot(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    # Execute complete VaultPilot workflow from setup and Immich to enrichment and backup in one command.
+    if args.archive:
+        cfg.archive_dir = args.archive
+    if args.source:
+        cfg.source_mode = args.source
+    if args.rclone_remote:
+        cfg.rclone_remote = args.rclone_remote
+    if args.backup:
+        cfg.backup_dir = args.backup
+    if args.mode:
+        cfg.immich_access_mode = args.mode
+    if args.domain:
+        cfg.immich_domain = args.domain
+    if args.cloudflare_token:
+        cfg.cloudflare_tunnel_token = args.cloudflare_token
+    if args.write_exif:
+        cfg.write_exif_dates = True
+    if args.auto_models:
+        apply_recommended_models(cfg)
+    save_config(cfg, cfg_path)
+    result = run_autopilot(
+        cfg,
+        confirmed_system=bool(args.yes_system),
+        include_immich=not bool(args.skip_immich),
+        include_backup=bool(cfg.backup_dir and not args.skip_backup),
+        verify_backup=bool(args.verify_backup),
+        apply_hardware_defaults=False,
+        on_event=print,
+    )
+    print(json.dumps(result, indent=2))
+    return 0 if result.get("ok") else 1
+
+
+def _cmd_setup(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    # Inspect environment, apply hardware recommendations, install tools, and pull models.
+    if args.apply_recommended:
+        apply_recommended_models(cfg)
+        save_config(cfg, cfg_path)
     if args.auto:
         result = run_auto_setup(cfg, confirmed_system=bool(args.yes_system), on_progress=print)
         print(json.dumps(result, indent=2))
@@ -30,14 +67,19 @@ def _cmd_setup(cfg: AppConfig, args: argparse.Namespace) -> int:
     )
     if args.install_missing:
         results = []
+        seen: set[tuple[str, ...]] = set()
         for step in report["install_plan"]:
+            key = tuple(step["cmd"])
+            if key in seen:
+                continue
+            seen.add(key)
             results.append(execute_install_step(step, confirmed=bool(args.yes_system)))
         report["install_results"] = results
     print(json.dumps(report, indent=2))
     return 0
 
 
-def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
+def _cmd_run(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
     # Execute CLI pipeline stages against configured or provided archive directory.
     if args.archive:
         cfg.archive_dir = args.archive
@@ -45,7 +87,7 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
         cfg.source_mode = args.source
     if args.rclone_remote:
         cfg.rclone_remote = args.rclone_remote
-    save_config(cfg, Path(args.config) if args.config else None)
+    save_config(cfg, cfg_path)
     stages = args.stages.split(",") if args.stages else None
     result = run_full_pipeline(cfg, stages=stages, write_exif=bool(args.write_exif), on_event=print)
     print(json.dumps(result, indent=2))
@@ -55,7 +97,7 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
 def _cmd_search(cfg: AppConfig, args: argparse.Namespace) -> int:
     # Query SQLite FTS5 archive_index.db cleanly from CLI.
     db = ArchiveDatabase(cfg.resolved_work_dir())
-    hits = db.search_fts(args.query, limit=args.limit)
+    hits = db.search_fts(args.query, limit=args.limit, year=args.year, media_type=args.media_type)
     print(json.dumps(hits, indent=2))
     return 0
 
@@ -72,9 +114,17 @@ def _cmd_immich(cfg: AppConfig, args: argparse.Namespace) -> int:
         return 1
     mode = args.mode or cfg.immich_access_mode
     domain = args.domain or cfg.immich_domain
+    token = args.cloudflare_token or cfg.cloudflare_tunnel_token
     info = inspect_tools(source_mode=cfg.source_mode, include_whisper=False)
     use_nvidia = "NVIDIA" in str(info.get("gpu_name", "")).upper()
-    files = generate_immich_files(cfg.resolved_immich_dir(), archive, use_nvidia=use_nvidia, access_mode=mode, domain=domain)
+    files = generate_immich_files(
+        cfg.resolved_immich_dir(),
+        archive,
+        use_nvidia=None if use_nvidia else False,
+        access_mode=mode,
+        domain=domain,
+        cloudflare_token=token,
+    )
     if args.action == "up":
         stack = start_immich_stack(cfg.resolved_immich_dir())
         print(json.dumps({"files": files, "stack": stack}, indent=2))
@@ -87,7 +137,7 @@ def _cmd_storage(cfg: AppConfig, args: argparse.Namespace) -> int:
     # Inspect drive filesystems, build/execute guarded format, or mirror backup copies.
     if args.st_cmd == "drives":
         target = args.path or cfg.archive_dir or "."
-        print(json.dumps(evaluate_drive_health(target), indent=2))
+        print(json.dumps(evaluate_drive_health(target, immich_dir=str(cfg.resolved_immich_dir())), indent=2))
         return 0
     if args.st_cmd == "format":
         if not args.execute:
@@ -99,7 +149,7 @@ def _cmd_storage(cfg: AppConfig, args: argparse.Namespace) -> int:
     if args.st_cmd == "mirror":
         src = Path(args.source or cfg.archive_dir)
         dst = Path(args.dest or cfg.backup_dir)
-        res = mirror_archive_backup(src, dst, verify_hashes=bool(args.verify))
+        res = mirror_archive_backup(src, dst, verify_hashes=bool(args.verify), on_progress=print)
         print(json.dumps(res, indent=2))
         return 0 if res.get("ok") else 1
     return 1
@@ -111,12 +161,16 @@ def _cmd_supervisor(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | N
         print(json.dumps(get_sanitized_status(cfg), indent=2))
         return 0
     if args.sup_cmd == "prompts":
+        if args.reset:
+            data = reset_prompts(cfg)
+            print(json.dumps({"reset": True, **data}, indent=2))
+            return 0
         if args.set_system is not None or args.set_user is not None:
             current = load_prompts(cfg)
             sys_p = args.set_system if args.set_system is not None else current["system_prompt"]
             usr_p = args.set_user if args.set_user is not None else current["user_prompt"]
             path = save_prompts(cfg, system_prompt=sys_p, user_prompt=usr_p, version=str(args.version))
-            print(json.dumps({"updated": True, "prompts_file": str(path)}, indent=2))
+            print(json.dumps({"updated": True, "prompts_file": path.name}, indent=2))
             return 0
         print(json.dumps(load_prompts(cfg), indent=2))
         return 0
@@ -125,7 +179,12 @@ def _cmd_supervisor(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | N
         print(json.dumps(state, indent=2))
         return 0
     if args.sup_cmd == "serve":
-        srv, url = start_supervisor_bridge(config_path=cfg_path, host=args.host, port=args.port)
+        srv, url = start_supervisor_bridge(
+            config_path=cfg_path,
+            host=args.host,
+            port=args.port,
+            allow_lan=bool(args.allow_lan),
+        )
         print(f"VaultPilot sanitized supervisor bridge serving at {url}")
         try:
             while True:
@@ -137,7 +196,7 @@ def _cmd_supervisor(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | N
 
 
 def build_parser() -> argparse.ArgumentParser:
-    # Build CLI argument parser supporting GUI, setup, storage, Immich, and supervisor bridge.
+    # Build CLI argument parser supporting Autopilot, GUI, setup, storage, Immich, and supervisor bridge.
     parser = argparse.ArgumentParser(prog="vaultpilot", description="VaultPilot local media archive AI orchestrator")
     parser.add_argument("--config", type=str, default=None, help="Path to config.yaml override")
     parser.add_argument("--self-test", action="store_true", help="Run GUI/API self-test and exit")
@@ -146,10 +205,26 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command")
 
+    p_auto = sub.add_parser("autopilot", help="Run complete end-to-end setup, Immich, Tailscale, AI enrichment, and backup in one command")
+    p_auto.add_argument("--archive", type=str, default="")
+    p_auto.add_argument("--source", choices=["local", "rclone"], default="")
+    p_auto.add_argument("--rclone-remote", type=str, default="")
+    p_auto.add_argument("--backup", type=str, default="")
+    p_auto.add_argument("--verify-backup", action="store_true")
+    p_auto.add_argument("--mode", choices=["tailscale", "local", "cloudflare", "caddy"], default="")
+    p_auto.add_argument("--domain", type=str, default="")
+    p_auto.add_argument("--cloudflare-token", type=str, default="")
+    p_auto.add_argument("--write-exif", action="store_true")
+    p_auto.add_argument("--yes-system", action="store_true")
+    p_auto.add_argument("--skip-immich", action="store_true")
+    p_auto.add_argument("--skip-backup", action="store_true")
+    p_auto.add_argument("--auto-models", action="store_true", help="Apply hardware VRAM model sizing automatically")
+
     p_setup = sub.add_parser("setup", help="Inspect tools, install prerequisites, and pull models")
     p_setup.add_argument("--install-missing", action="store_true")
     p_setup.add_argument("--auto", action="store_true", help="Install all missing prerequisites and pull AI models")
     p_setup.add_argument("--yes-system", action="store_true")
+    p_setup.add_argument("--apply-recommended", action="store_true")
 
     p_run = sub.add_parser("run", help="Run full or partial enrichment pipeline")
     p_run.add_argument("--archive", type=str, default="")
@@ -160,6 +235,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_search = sub.add_parser("search", help="Search local archive FTS5 index")
     p_search.add_argument("query", type=str)
+    p_search.add_argument("--year", type=str, default="")
+    p_search.add_argument("--media-type", choices=["", "image", "video"], default="")
     p_search.add_argument("--limit", type=int, default=30)
 
     p_immich = sub.add_parser("immich", help="Generate compose, start Immich, or publish via Tailscale")
@@ -167,6 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_immich.add_argument("--archive", type=str, default="")
     p_immich.add_argument("--mode", choices=["tailscale", "local", "cloudflare", "caddy"], default="")
     p_immich.add_argument("--domain", type=str, default="")
+    p_immich.add_argument("--cloudflare-token", type=str, default="")
 
     p_store = sub.add_parser("storage", help="Drive filesystem inspection, formatting, and backup sync")
     st_sub = p_store.add_subparsers(dest="st_cmd", required=True)
@@ -186,22 +264,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_sup = sub.add_parser("supervisor", help="Sanitized telemetry, prompts, and airgap HTTP bridge")
     sup_sub = p_sup.add_subparsers(dest="sup_cmd", required=True)
     sup_sub.add_parser("status", help="Show sanitized counts, VRAM, stage, and error histogram")
-    p_sp = sup_sub.add_parser("prompts", help="Show or update local VLM prompts")
+    p_sp = sup_sub.add_parser("prompts", help="Show, reset, or update local VLM prompts")
     p_sp.add_argument("--show", action="store_true")
+    p_sp.add_argument("--reset", action="store_true")
     p_sp.add_argument("--set-system", type=str, default=None)
     p_sp.add_argument("--set-user", type=str, default=None)
     p_sp.add_argument("--version", type=str, default="2")
-    p_sc = sup_sub.add_parser("control", help="Pause, resume, or stop active run")
-    p_sc.add_argument("--action", choices=["pause", "resume", "stop", "reset_idle"], required=True)
+    p_sc = sup_sub.add_parser("control", help="Pause, resume, stop, retry errors, or reset idle state")
+    p_sc.add_argument("--action", choices=["pause", "resume", "stop", "reset_idle", "retry_errors"], required=True)
     p_ss = sup_sub.add_parser("serve", help="Run sanitized HTTP airgap bridge server")
     p_ss.add_argument("--host", type=str, default="127.0.0.1")
     p_ss.add_argument("--port", type=int, default=8765)
+    p_ss.add_argument("--allow-lan", action="store_true")
 
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Dispatch GUI, headless web dashboard, self-test, or CLI subcommand.
+    # Dispatch Autopilot, GUI, headless web dashboard, self-test, or CLI subcommand.
     parser = build_parser()
     args = parser.parse_args(argv)
     cfg_path = Path(args.config) if args.config else None
@@ -223,10 +303,12 @@ def main(argv: list[str] | None = None) -> int:
         return launch_desktop_gui(config_path=cfg_path)
 
     cfg = load_config(cfg_path)
+    if args.command == "autopilot":
+        return _cmd_autopilot(cfg, args, cfg_path)
     if args.command == "setup":
-        return _cmd_setup(cfg, args)
+        return _cmd_setup(cfg, args, cfg_path)
     if args.command == "run":
-        return _cmd_run(cfg, args)
+        return _cmd_run(cfg, args, cfg_path)
     if args.command == "search":
         return _cmd_search(cfg, args)
     if args.command == "immich":

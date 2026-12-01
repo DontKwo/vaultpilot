@@ -2,7 +2,15 @@
 
 VaultPilot orchestrates a local media archive workflow without uploading photos, videos, or audio transcripts to cloud AI servers.
 
-## 1. One-Click Auto-Setup & Source Mode
+## 0. One-Command CLI or One-Click GUI Autopilot
+- **Desktop GUI**: Open VaultPilot, select your **Archive Folder** on tab **0. 1-Click Autopilot** (and optional **Backup Drive**), and click **Run Complete 1-Click Autopilot**.
+- **Single CLI Command**:
+  ```bash
+  vaultpilot autopilot --archive "media-archive" --backup "backup-archive" --mode tailscale --yes-system --verify-backup
+  ```
+- Everything runs sequentially in one flow: drive health check, prerequisite + model downloads, Immich + Tailscale HTTPS setup, incremental audit/date/duplicate/Whisper/VLM/XMP enrichment, and optional SHA-256 verified backup mirroring.
+
+## 1. Setup & Source Modes
 - **Local Folder / External Drive**: Point directly to an existing photo/video directory (skips `rclone` completely).
 - **Cloud Pull via rclone**: Stream a configured remote (for example `remote:photos`) directly onto your destination drive without caching on your OS drive.
 - **Auto-Setup Tools & Pull AI Models**: Installs missing tools (`FFmpeg`, `ExifTool`, `Ollama`, optional `Docker`/`Tailscale`), starts `ollama serve`, pulls `qwen3-vl:4b`, and pre-caches `faster-whisper` weights cleanly in one step.

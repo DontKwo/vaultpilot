@@ -1,22 +1,43 @@
-"""Immich Docker Compose setup, Tailscale/cloud server modes, and read-only face extraction."""
+"""Immich Docker Compose setup, Tailscale/cloud server modes, health probe, and face lookup."""
 import json
 import logging
 from pathlib import Path
-import shutil
 import subprocess
+import time
 from typing import Any
+import urllib.request
+
+from vaultpilot.tools import build_tool_env, resolve_tool
 
 _LOGGER = logging.getLogger(__name__)
 
-IMMICH_ENV_TEMPLATE = """# VaultPilot generated Immich environment
-UPLOAD_LOCATION=./library
-DB_DATA_LOCATION=./postgres
-IMMICH_VERSION=release
-DB_PASSWORD=postgres_local_vaultpilot
-DB_USERNAME=postgres
-DB_DATABASE_NAME=immich
-CLOUDFLARE_TUNNEL_TOKEN=
-"""
+
+def _build_env_text(cloudflare_token: str = "") -> str:
+    return (
+        "# VaultPilot generated Immich environment\n"
+        "UPLOAD_LOCATION=./library\n"
+        "DB_DATA_LOCATION=./postgres\n"
+        "IMMICH_VERSION=release\n"
+        "DB_PASSWORD=postgres_local_vaultpilot\n"
+        "DB_USERNAME=postgres\n"
+        "DB_DATABASE_NAME=immich\n"
+        f"CLOUDFLARE_TUNNEL_TOKEN={cloudflare_token.strip()}\n"
+    )
+
+
+def _upsert_env_token(env_path: Path, cloudflare_token: str) -> None:
+    lines = env_path.read_text(encoding="utf-8").splitlines()
+    updated = False
+    out: list[str] = []
+    for line in lines:
+        if line.startswith("CLOUDFLARE_TUNNEL_TOKEN="):
+            out.append(f"CLOUDFLARE_TUNNEL_TOKEN={cloudflare_token.strip()}")
+            updated = True
+        else:
+            out.append(line)
+    if not updated:
+        out.append(f"CLOUDFLARE_TUNNEL_TOKEN={cloudflare_token.strip()}")
+    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
 def format_docker_volume_path(archive_dir: Path) -> str:
@@ -24,13 +45,33 @@ def format_docker_volume_path(archive_dir: Path) -> str:
     return archive_dir.resolve().as_posix()
 
 
+def docker_supports_nvidia() -> bool:
+    # Check whether Docker Engine has NVIDIA container runtime registered before adding GPU compose keys.
+    docker_bin = resolve_tool("docker")
+    if not docker_bin:
+        return False
+    try:
+        res = subprocess.run(
+            [docker_bin, "info", "--format", "{{json .Runtimes}}"],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            check=False,
+            env=build_tool_env(),
+        )
+        return res.returncode == 0 and "nvidia" in res.stdout.lower()
+    except Exception:
+        return False
+
+
 def generate_immich_files(
     immich_dir: Path,
     archive_dir: Path,
-    use_nvidia: bool = False,
+    use_nvidia: bool | None = False,
     access_mode: str = "tailscale",
     domain: str = "",
-) -> dict[str, str]:
+    cloudflare_token: str = "",
+) -> dict[str, Any]:
     # Write docker-compose.yml (:ro media mount) with local, Tailscale, Cloudflare, or Caddy HTTPS wiring.
     immich_dir.mkdir(parents=True, exist_ok=True)
     host_mount = format_docker_volume_path(archive_dir)
@@ -38,8 +79,9 @@ def generate_immich_files(
     if mode not in {"local", "tailscale", "cloudflare", "caddy"}:
         mode = "tailscale"
 
+    enable_gpu = docker_supports_nvidia() if use_nvidia is None else bool(use_nvidia)
     ml_deploy = ""
-    if use_nvidia:
+    if enable_gpu:
         ml_deploy = (
             "    deploy:\n"
             "      resources:\n"
@@ -49,11 +91,14 @@ def generate_immich_files(
             "              count: 1\n"
             "              capabilities: [gpu]\n"
         )
-    ml_tag = "${IMMICH_VERSION:-release}-cuda" if use_nvidia else "${IMMICH_VERSION:-release}"
+    ml_tag = "${IMMICH_VERSION:-release}-cuda" if enable_gpu else "${IMMICH_VERSION:-release}"
     bind_port = '"127.0.0.1:2283:2283"' if mode in {"local", "tailscale", "cloudflare"} else '"2283:2283"'
 
+    warnings: list[str] = []
     extra_services = ""
     if mode == "cloudflare":
+        if not cloudflare_token.strip():
+            warnings.append("Cloudflare Zero-Port Tunnel selected without CLOUDFLARE_TUNNEL_TOKEN; set your tunnel token before starting.")
         extra_services = """
   cloudflared:
     container_name: immich_cloudflared
@@ -133,48 +178,76 @@ volumes:
     env_path = immich_dir / ".env"
     compose_path.write_text(compose_text, encoding="utf-8")
     if not env_path.exists():
-        env_path.write_text(IMMICH_ENV_TEMPLATE, encoding="utf-8")
+        env_path.write_text(_build_env_text(cloudflare_token), encoding="utf-8")
+    elif cloudflare_token.strip():
+        _upsert_env_token(env_path, cloudflare_token)
     return {
         "compose_file": str(compose_path),
         "env_file": str(env_path),
         "mount": f"{host_mount}:/mnt/family:ro",
         "access_mode": mode,
+        "gpu_enabled": enable_gpu,
+        "warnings": warnings,
     }
 
 
-def get_tailscale_status() -> dict[str, Any]:
-    # Query Tailscale CLI status and extract private HTTPS MagicDNS host if connected.
-    ts_bin = shutil.which("tailscale")
-    if not ts_bin:
-        return {"installed": False, "running": False, "dns_name": ""}
+def probe_immich_health(url: str = "http://127.0.0.1:2283", timeout_sec: float = 1.5) -> bool:
+    # Check whether local Immich HTTP server is responding on /api/server/ping.
     try:
-        res = subprocess.run([ts_bin, "status", "--json"], capture_output=True, text=True, timeout=6, check=False)
+        req = urllib.request.Request(f"{url.rstrip('/')}/api/server/ping", method="GET")
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def get_tailscale_status() -> dict[str, Any]:
+    # Query Tailscale CLI status and extract login URL or MagicDNS HTTPS host.
+    ts_bin = resolve_tool("tailscale")
+    if not ts_bin:
+        return {"installed": False, "running": False, "dns_name": "", "auth_url": ""}
+    try:
+        res = subprocess.run([ts_bin, "status", "--json"], capture_output=True, text=True, timeout=6, check=False, env=build_tool_env())
         if res.returncode != 0 or not res.stdout.strip():
-            return {"installed": True, "running": False, "dns_name": "", "message": res.stderr.strip()}
+            return {"installed": True, "running": False, "dns_name": "", "auth_url": "", "message": res.stderr.strip()}
         data = json.loads(res.stdout)
         self_node = data.get("Self", {})
         dns_name = str(self_node.get("DNSName", "")).rstrip(".")
         state = str(data.get("BackendState", ""))
-        return {"installed": True, "running": state == "Running", "state": state, "dns_name": dns_name}
+        auth_url = str(data.get("AuthURL", ""))
+        hint = "Open Tailscale and sign in cleanly before publishing." if state == "NeedsLogin" else ""
+        return {
+            "installed": True,
+            "running": state == "Running",
+            "state": state,
+            "dns_name": dns_name,
+            "auth_url": auth_url,
+            "action_hint": hint,
+        }
     except Exception as exc:
         _LOGGER.debug("Tailscale status failed: %s", exc)
-        return {"installed": True, "running": False, "dns_name": ""}
+        return {"installed": True, "running": False, "dns_name": "", "auth_url": ""}
 
 
 def enable_tailscale_serve(port: int = 2283) -> dict[str, Any]:
     # Expose local Immich loopback port over private Tailnet HTTPS via tailscale serve.
-    ts_bin = shutil.which("tailscale")
+    ts_bin = resolve_tool("tailscale")
     if not ts_bin:
         return {"ok": False, "message": "Tailscale CLI not found. Install Tailscale first."}
+    status = get_tailscale_status()
+    if not status.get("running"):
+        hint = status.get("action_hint") or "Sign in to Tailscale (`tailscale up`) first, then publish again."
+        return {"ok": False, "message": hint, "status": status}
     res = subprocess.run(
         [ts_bin, "serve", "--bg", f"http://127.0.0.1:{port}"],
         capture_output=True,
         text=True,
         timeout=20,
         check=False,
+        env=build_tool_env(),
     )
-    status = get_tailscale_status()
-    url = f"https://{status['dns_name']}" if status.get("dns_name") else "http://localhost:2283"
+    refreshed = get_tailscale_status()
+    url = f"https://{refreshed['dns_name']}" if refreshed.get("dns_name") else "http://localhost:2283"
     return {
         "ok": res.returncode == 0,
         "tailnet_url": url,
@@ -183,30 +256,65 @@ def enable_tailscale_serve(port: int = 2283) -> dict[str, Any]:
     }
 
 
-def start_immich_stack(immich_dir: Path) -> dict[str, Any]:
-    # Start Immich containers via docker compose up -d.
-    if not shutil.which("docker"):
-        return {"ok": False, "message": "Docker is not installed or not on PATH."}
+def start_immich_stack(immich_dir: Path, wait_sec: float = 8.0) -> dict[str, Any]:
+    # Start Immich containers via docker compose up -d and poll local HTTP readiness.
+    docker_bin = resolve_tool("docker")
+    if not docker_bin:
+        return {"ok": False, "message": "Docker is not installed or not found."}
     res = subprocess.run(
-        ["docker", "compose", "up", "-d"],
+        [docker_bin, "compose", "up", "-d"],
         cwd=str(immich_dir),
         capture_output=True,
         text=True,
         timeout=300,
         check=False,
+        env=build_tool_env(),
     )
+    ok = res.returncode == 0
+    healthy = False
+    if ok:
+        deadline = time.monotonic() + wait_sec
+        while time.monotonic() < deadline:
+            if probe_immich_health("http://127.0.0.1:2283"):
+                healthy = True
+                break
+            time.sleep(1.0)
     return {
-        "ok": res.returncode == 0,
+        "ok": ok,
+        "healthy": healthy,
         "url": "http://localhost:2283",
         "stdout": res.stdout[-1200:],
         "stderr": res.stderr[-1200:],
     }
 
 
-def fetch_people_from_immich_docker(container_name: str = "immich_postgres", mount_prefix: str = "/mnt/family/") -> dict[str, list[str]]:
+def _parse_pg_user_db(immich_pg_dsn: str) -> tuple[str, str]:
+    user = "postgres"
+    dbname = "immich"
+    if not immich_pg_dsn:
+        return user, dbname
+    cleaned = immich_pg_dsn.replace("postgresql://", "").replace("postgres://", "")
+    if "@" in cleaned:
+        creds, host_part = cleaned.split("@", 1)
+        if ":" in creds:
+            user = creds.split(":", 1)[0] or user
+        elif creds:
+            user = creds
+        if "/" in host_part:
+            dbname = host_part.split("/", 1)[1].split("?", 1)[0] or dbname
+    return user, dbname
+
+
+def fetch_people_from_immich_docker(
+    container_name: str = "immich_postgres",
+    mount_prefix: str = "/mnt/family/",
+    immich_pg_dsn: str = "",
+) -> dict[str, list[str]]:
     # Query Immich Postgres container via psql for named faces mapped to archive relative paths.
-    if not shutil.which("docker"):
+    docker_bin = resolve_tool("docker")
+    if not docker_bin:
         return {}
+    user, dbname = _parse_pg_user_db(immich_pg_dsn)
     sql = (
         "SELECT a.\"originalPath\", p.name "
         "FROM assets a "
@@ -216,11 +324,12 @@ def fetch_people_from_immich_docker(container_name: str = "immich_postgres", mou
     )
     try:
         res = subprocess.run(
-            ["docker", "exec", container_name, "psql", "-U", "postgres", "-d", "immich", "-At", "-F", "\t", "-c", sql],
+            [docker_bin, "exec", container_name, "psql", "-U", user, "-d", dbname, "-At", "-F", "\t", "-c", sql],
             capture_output=True,
             text=True,
             timeout=20,
             check=False,
+            env=build_tool_env(),
         )
         if res.returncode != 0:
             return {}

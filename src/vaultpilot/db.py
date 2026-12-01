@@ -1,14 +1,30 @@
 """SQLite checkpoint state and FTS5 full-text media index."""
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import sqlite3
-from typing import Any
+import threading
+from typing import Any, Iterator
 
 
 def utc_now_iso() -> str:
     # Return UTC ISO-8601 timestamp string.
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def wait_if_paused_or_stopped(db: "ArchiveDatabase", poll_sec: float = 0.5) -> bool:
+    # Pause cleanly when paused flag is set; return True if stop_requested.
+    import time
+
+    while True:
+        ctrl = db.get_control()
+        if ctrl.get("stop_requested"):
+            return True
+        if not ctrl.get("paused"):
+            return False
+        time.sleep(poll_sec)
 
 
 class ArchiveDatabase:
@@ -19,27 +35,54 @@ class ArchiveDatabase:
         self.work_dir.mkdir(parents=True, exist_ok=True)
         self.pipeline_path = self.work_dir / "pipeline.db"
         self.index_path = self.work_dir / "archive_index.db"
+        self._lock = threading.RLock()
         self._init_pipeline_db()
         self._init_index_db()
 
     def _connect(self, path: Path) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(path), timeout=30.0)
+        conn = sqlite3.connect(str(path), timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
         return conn
 
+    @contextmanager
+    def batch_pipeline(self) -> Iterator[sqlite3.Connection]:
+        # Hold a single committed transaction across bulk pipeline loops for high throughput.
+        with self._lock:
+            conn = self._connect(self.pipeline_path)
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
+    def _migrate_media_items_columns(self, conn: sqlite3.Connection) -> None:
+        existing = {row["name"] for row in conn.execute("PRAGMA table_info(media_items)").fetchall()}
+        if "mtime_ns" not in existing:
+            conn.execute("ALTER TABLE media_items ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0")
+        if "phash_hex" not in existing:
+            conn.execute("ALTER TABLE media_items ADD COLUMN phash_hex TEXT NOT NULL DEFAULT ''")
+        if "xmp_dirty" not in existing:
+            conn.execute("ALTER TABLE media_items ADD COLUMN xmp_dirty INTEGER NOT NULL DEFAULT 0")
+
     def _init_pipeline_db(self) -> None:
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS media_items (
                     rel_path TEXT PRIMARY KEY,
                     sha256 TEXT NOT NULL DEFAULT '',
                     size_bytes INTEGER NOT NULL DEFAULT 0,
+                    mtime_ns INTEGER NOT NULL DEFAULT 0,
                     media_type TEXT NOT NULL DEFAULT 'unknown',
                     date_iso TEXT NOT NULL DEFAULT '',
                     date_source TEXT NOT NULL DEFAULT '',
                     dup_group TEXT NOT NULL DEFAULT '',
+                    phash_hex TEXT NOT NULL DEFAULT '',
                     people_json TEXT NOT NULL DEFAULT '[]',
                     transcript_text TEXT NOT NULL DEFAULT '',
                     vlm_json TEXT NOT NULL DEFAULT '',
@@ -49,6 +92,7 @@ class ArchiveDatabase:
                     transcribed INTEGER NOT NULL DEFAULT 0,
                     captioned INTEGER NOT NULL DEFAULT 0,
                     xmp_written INTEGER NOT NULL DEFAULT 0,
+                    xmp_dirty INTEGER NOT NULL DEFAULT 0,
                     corrupt_flag INTEGER NOT NULL DEFAULT 0,
                     last_error_code TEXT NOT NULL DEFAULT '',
                     updated_at TEXT NOT NULL DEFAULT ''
@@ -65,9 +109,28 @@ class ArchiveDatabase:
                 VALUES (1, 'idle', 0, 0, '');
                 """
             )
+            self._migrate_media_items_columns(conn)
 
     def _init_index_db(self) -> None:
-        with self._connect(self.index_path) as conn:
+        expected_cols = {
+            "rel_path",
+            "year",
+            "month",
+            "day",
+            "people",
+            "summary",
+            "detailed_description",
+            "tags",
+            "ocr_text",
+            "transcript",
+            "media_type",
+            "setting",
+            "event_type",
+        }
+        with self._lock, self._connect(self.index_path) as conn:
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(media_fts)").fetchall()}
+            if cols and cols != expected_cols:
+                conn.execute("DROP TABLE IF EXISTS media_fts")
             conn.executescript(
                 """
                 CREATE VIRTUAL TABLE IF NOT EXISTS media_fts USING fts5(
@@ -81,114 +144,169 @@ class ArchiveDatabase:
                     tags,
                     ocr_text,
                     transcript,
+                    media_type,
+                    setting,
+                    event_type,
                     tokenize='porter unicode61'
                 );
                 """
             )
 
-    def upsert_audit_item(self, rel_path: str, sha256: str, size_bytes: int, media_type: str, corrupt: bool) -> None:
+    def upsert_audit_item(
+        self,
+        rel_path: str,
+        sha256: str,
+        size_bytes: int,
+        media_type: str,
+        corrupt: bool,
+        mtime_ns: int = 0,
+        conn: sqlite3.Connection | None = None,
+    ) -> None:
         # Insert or refresh audited item without resetting downstream progress if hash matches.
         now = utc_now_iso()
-        with self._connect(self.pipeline_path) as conn:
-            existing = conn.execute("SELECT sha256 FROM media_items WHERE rel_path = ?", (rel_path,)).fetchone()
+
+        def _apply(active_conn: sqlite3.Connection) -> None:
+            existing = active_conn.execute("SELECT sha256 FROM media_items WHERE rel_path = ?", (rel_path,)).fetchone()
             if existing and existing["sha256"] == sha256 and sha256:
-                conn.execute(
-                    "UPDATE media_items SET audited = 1, corrupt_flag = ?, updated_at = ? WHERE rel_path = ?",
-                    (1 if corrupt else 0, now, rel_path),
+                active_conn.execute(
+                    "UPDATE media_items SET audited = 1, mtime_ns = ?, corrupt_flag = ?, updated_at = ? WHERE rel_path = ?",
+                    (mtime_ns, 1 if corrupt else 0, now, rel_path),
                 )
                 return
-            conn.execute(
+            active_conn.execute(
                 """
-                INSERT INTO media_items (rel_path, sha256, size_bytes, media_type, audited, corrupt_flag, updated_at)
-                VALUES (?, ?, ?, ?, 1, ?, ?)
+                INSERT INTO media_items (rel_path, sha256, size_bytes, mtime_ns, media_type, audited, corrupt_flag, updated_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?)
                 ON CONFLICT(rel_path) DO UPDATE SET
                     sha256 = excluded.sha256,
                     size_bytes = excluded.size_bytes,
+                    mtime_ns = excluded.mtime_ns,
                     media_type = excluded.media_type,
                     audited = 1,
                     corrupt_flag = excluded.corrupt_flag,
                     updated_at = excluded.updated_at
                 """,
-                (rel_path, sha256, size_bytes, media_type, 1 if corrupt else 0, now),
+                (rel_path, sha256, size_bytes, mtime_ns, media_type, 1 if corrupt else 0, now),
             )
 
-    def set_date_info(self, rel_path: str, date_iso: str, date_source: str) -> None:
-        # Persist normalized date metadata and mark dated=1.
-        with self._connect(self.pipeline_path) as conn:
-            conn.execute(
-                "UPDATE media_items SET date_iso = ?, date_source = ?, dated = 1, updated_at = ? WHERE rel_path = ?",
-                (date_iso, date_source, utc_now_iso(), rel_path),
-            )
+        if conn is not None:
+            _apply(conn)
+            return
+        with self._lock, self._connect(self.pipeline_path) as own:
+            _apply(own)
 
-    def set_dup_info(self, rel_path: str, dup_group: str) -> None:
-        # Persist duplicate group marker and mark duped=1.
-        with self._connect(self.pipeline_path) as conn:
-            conn.execute(
-                "UPDATE media_items SET dup_group = ?, duped = 1, updated_at = ? WHERE rel_path = ?",
-                (dup_group, utc_now_iso(), rel_path),
-            )
+    def set_date_info(
+        self,
+        rel_path: str,
+        date_iso: str,
+        date_source: str,
+        conn: sqlite3.Connection | None = None,
+    ) -> None:
+        # Persist normalized date metadata and mark XMP dirty for Stage 5 export.
+        sql = "UPDATE media_items SET date_iso = ?, date_source = ?, dated = 1, xmp_dirty = 1, updated_at = ? WHERE rel_path = ?"
+        params = (date_iso, date_source, utc_now_iso(), rel_path)
+        if conn is not None:
+            conn.execute(sql, params)
+            return
+        with self._lock, self._connect(self.pipeline_path) as own:
+            own.execute(sql, params)
+
+    def set_dup_info(
+        self,
+        rel_path: str,
+        dup_group: str,
+        phash_hex: str = "",
+        conn: sqlite3.Connection | None = None,
+    ) -> None:
+        # Persist duplicate group marker, cached perceptual hash, and mark duped=1.
+        sql = "UPDATE media_items SET dup_group = ?, phash_hex = CASE WHEN ? != '' THEN ? ELSE phash_hex END, duped = 1, updated_at = ? WHERE rel_path = ?"
+        params = (dup_group, phash_hex, phash_hex, utc_now_iso(), rel_path)
+        if conn is not None:
+            conn.execute(sql, params)
+            return
+        with self._lock, self._connect(self.pipeline_path) as own:
+            own.execute(sql, params)
 
     def set_whisper_result(self, rel_path: str, transcript_text: str, error_code: str = "") -> None:
-        # Persist video Whisper transcript and completion status.
-        with self._connect(self.pipeline_path) as conn:
+        # Mark transcribed=1 only on clean runs so extraction errors stay retryable.
+        done_flag = 0 if error_code else 1
+        dirty_flag = 1 if not error_code else 0
+        with self._lock, self._connect(self.pipeline_path) as conn:
             conn.execute(
-                "UPDATE media_items SET transcript_text = ?, transcribed = 1, last_error_code = ?, updated_at = ? WHERE rel_path = ?",
-                (transcript_text, error_code, utc_now_iso(), rel_path),
+                "UPDATE media_items SET transcript_text = ?, transcribed = ?, xmp_dirty = CASE WHEN ? = 1 THEN 1 ELSE xmp_dirty END, last_error_code = ?, updated_at = ? WHERE rel_path = ?",
+                (transcript_text, done_flag, dirty_flag, error_code, utc_now_iso(), rel_path),
             )
 
     def set_people_json(self, rel_path: str, people: list[str]) -> None:
-        # Store recognized face names JSON list for an item.
-        with self._connect(self.pipeline_path) as conn:
+        # Store recognized face names JSON list and mark XMP dirty.
+        with self._lock, self._connect(self.pipeline_path) as conn:
             conn.execute(
-                "UPDATE media_items SET people_json = ?, updated_at = ? WHERE rel_path = ?",
+                "UPDATE media_items SET people_json = ?, xmp_dirty = 1, updated_at = ? WHERE rel_path = ?",
                 (json.dumps(people), utc_now_iso(), rel_path),
             )
 
     def set_vlm_result(self, rel_path: str, vlm_json: str) -> None:
-        # Persist structured VLM JSON output and clear error code.
-        with self._connect(self.pipeline_path) as conn:
+        # Persist structured VLM JSON output, clear error code, and mark XMP dirty.
+        with self._lock, self._connect(self.pipeline_path) as conn:
             conn.execute(
-                "UPDATE media_items SET vlm_json = ?, captioned = 1, last_error_code = '', updated_at = ? WHERE rel_path = ?",
+                "UPDATE media_items SET vlm_json = ?, captioned = 1, xmp_dirty = 1, last_error_code = '', updated_at = ? WHERE rel_path = ?",
                 (vlm_json, utc_now_iso(), rel_path),
             )
 
-    def set_xmp_done(self, rel_path: str) -> None:
-        # Mark XMP sidecar export as complete.
-        with self._connect(self.pipeline_path) as conn:
-            conn.execute(
-                "UPDATE media_items SET xmp_written = 1, updated_at = ? WHERE rel_path = ?",
-                (utc_now_iso(), rel_path),
-            )
+    def set_xmp_done(self, rel_path: str, conn: sqlite3.Connection | None = None) -> None:
+        # Mark XMP sidecar export clean and complete.
+        sql = "UPDATE media_items SET xmp_written = 1, xmp_dirty = 0, updated_at = ? WHERE rel_path = ?"
+        params = (utc_now_iso(), rel_path)
+        if conn is not None:
+            conn.execute(sql, params)
+            return
+        with self._lock, self._connect(self.pipeline_path) as own:
+            own.execute(sql, params)
 
     def set_error_code(self, rel_path: str, error_code: str) -> None:
         # Record non-fatal stage error code without halting batch run.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             conn.execute(
                 "UPDATE media_items SET last_error_code = ?, updated_at = ? WHERE rel_path = ?",
                 (error_code, utc_now_iso(), rel_path),
             )
 
+    def clear_retryable_errors(self) -> int:
+        # Clear recorded error codes so failed Whisper/VLM items retry cleanly.
+        with self._lock, self._connect(self.pipeline_path) as conn:
+            cur = conn.execute(
+                "UPDATE media_items SET last_error_code = '', updated_at = ? WHERE last_error_code != '' AND corrupt_flag = 0",
+                (utc_now_iso(),),
+            )
+            return int(cur.rowcount or 0)
+
     def get_item(self, rel_path: str) -> dict[str, Any] | None:
         # Fetch one row by relative archive path.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             row = conn.execute("SELECT * FROM media_items WHERE rel_path = ?", (rel_path,)).fetchone()
             return dict(row) if row else None
 
+    def get_audit_index(self) -> dict[str, dict[str, Any]]:
+        # Return lightweight rel_path -> {sha256, size_bytes, mtime_ns, corrupt_flag} lookup map.
+        with self._lock, self._connect(self.pipeline_path) as conn:
+            rows = conn.execute("SELECT rel_path, sha256, size_bytes, mtime_ns, corrupt_flag FROM media_items").fetchall()
+            return {str(r["rel_path"]): dict(r) for r in rows}
+
     def list_pending_dates(self) -> list[dict[str, Any]]:
         # Return healthy items awaiting date normalization.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             rows = conn.execute("SELECT * FROM media_items WHERE dated = 0 AND corrupt_flag = 0 ORDER BY rel_path").fetchall()
             return [dict(row) for row in rows]
 
     def list_healthy_items(self) -> list[dict[str, Any]]:
         # Return all non-corrupt items ordered by relative path.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             rows = conn.execute("SELECT * FROM media_items WHERE corrupt_flag = 0 ORDER BY rel_path").fetchall()
             return [dict(row) for row in rows]
 
     def list_pending_whisper(self) -> list[dict[str, Any]]:
         # Return un-transcribed non-corrupt video rows.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             rows = conn.execute(
                 "SELECT * FROM media_items WHERE media_type = 'video' AND transcribed = 0 AND corrupt_flag = 0 ORDER BY rel_path"
             ).fetchall()
@@ -196,26 +314,31 @@ class ArchiveDatabase:
 
     def list_pending_vlm(self) -> list[dict[str, Any]]:
         # Return non-corrupt items awaiting VLM captioning.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             rows = conn.execute("SELECT * FROM media_items WHERE captioned = 0 AND corrupt_flag = 0 ORDER BY rel_path").fetchall()
             return [dict(row) for row in rows]
 
-    def list_exportable_items(self) -> list[dict[str, Any]]:
-        # Return enriched items ready for XMP sidecar and FTS5 export.
-        with self._connect(self.pipeline_path) as conn:
-            rows = conn.execute(
-                "SELECT * FROM media_items WHERE corrupt_flag = 0 AND (captioned = 1 OR transcribed = 1 OR dated = 1) ORDER BY rel_path"
-            ).fetchall()
+    def list_exportable_items(self, force_all: bool = False) -> list[dict[str, Any]]:
+        # Return enriched items needing initial or updated XMP sidecar and FTS5 export.
+        with self._lock, self._connect(self.pipeline_path) as conn:
+            if force_all:
+                rows = conn.execute(
+                    "SELECT * FROM media_items WHERE corrupt_flag = 0 AND (captioned = 1 OR transcribed = 1 OR dated = 1) ORDER BY rel_path"
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM media_items WHERE corrupt_flag = 0 AND (captioned = 1 OR transcribed = 1 OR dated = 1) AND (xmp_written = 0 OR xmp_dirty = 1) ORDER BY rel_path"
+                ).fetchall()
             return [dict(row) for row in rows]
 
     def set_control_stage(self, stage: str) -> None:
         # Update active pipeline stage label.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             conn.execute("UPDATE pipeline_control SET current_stage = ?, updated_at = ? WHERE id = 1", (stage, utc_now_iso()))
 
     def set_control_flags(self, paused: int, stop_requested: int) -> None:
         # Update pause and stop request flags cleanly.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             conn.execute(
                 "UPDATE pipeline_control SET paused = ?, stop_requested = ?, updated_at = ? WHERE id = 1",
                 (paused, stop_requested, utc_now_iso()),
@@ -223,7 +346,7 @@ class ArchiveDatabase:
 
     def set_control_avg_vlm_ms(self, avg_vlm_ms: float) -> None:
         # Update rolling VLM latency average for ETA telemetry.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             conn.execute(
                 "UPDATE pipeline_control SET avg_vlm_ms = ?, updated_at = ? WHERE id = 1",
                 (avg_vlm_ms, utc_now_iso()),
@@ -231,7 +354,7 @@ class ArchiveDatabase:
 
     def reset_control_idle(self) -> None:
         # Reset singleton control row to idle.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             conn.execute(
                 "UPDATE pipeline_control SET current_stage = 'idle', paused = 0, stop_requested = 0, updated_at = ? WHERE id = 1",
                 (utc_now_iso(),),
@@ -239,13 +362,13 @@ class ArchiveDatabase:
 
     def get_control(self) -> dict[str, Any]:
         # Return current pipeline control state.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             row = conn.execute("SELECT * FROM pipeline_control WHERE id = 1").fetchone()
             return dict(row) if row else {"current_stage": "idle", "paused": 0, "stop_requested": 0, "avg_vlm_ms": 0.0}
 
     def get_sanitized_metrics(self) -> dict[str, Any]:
         # Compute numeric aggregate progress and error code counts without exposing paths or content.
-        with self._connect(self.pipeline_path) as conn:
+        with self._lock, self._connect(self.pipeline_path) as conn:
             counts_row = conn.execute(
                 """
                 SELECT
@@ -279,6 +402,7 @@ class ArchiveDatabase:
         people: list[str],
         vlm_data: dict[str, Any],
         transcript: str,
+        media_type: str = "",
     ) -> None:
         # Replace FTS5 row for rel_path with latest structured metadata.
         parts = date_iso.split("-") if date_iso else []
@@ -289,28 +413,63 @@ class ArchiveDatabase:
         detailed = str(vlm_data.get("detailed_description", ""))
         tags = ", ".join(str(t) for t in vlm_data.get("tags", []))
         ocr_text = " ".join(str(x) for x in vlm_data.get("ocr_text", []))
+        setting = str(vlm_data.get("setting", ""))
+        event_type = str(vlm_data.get("event_type", ""))
         people_str = ", ".join(people)
-        with self._connect(self.index_path) as conn:
+        inferred_type = media_type or ("video" if transcript else "image")
+        with self._lock, self._connect(self.index_path) as conn:
             conn.execute("DELETE FROM media_fts WHERE rel_path = ?", (rel_path,))
             conn.execute(
                 """
                 INSERT INTO media_fts (
-                    rel_path, year, month, day, people, summary, detailed_description, tags, ocr_text, transcript
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    rel_path, year, month, day, people, summary, detailed_description, tags, ocr_text, transcript, media_type, setting, event_type
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (rel_path, year, month, day, people_str, summary, detailed, tags, ocr_text, transcript),
+                (rel_path, year, month, day, people_str, summary, detailed, tags, ocr_text, transcript, inferred_type, setting, event_type),
             )
 
-    def search_fts(self, query: str, limit: int = 50) -> list[dict[str, Any]]:
-        # Execute safe FTS5 search supporting multi-term queries such as 'car 2005'.
-        cleaned = " ".join(tok for tok in query.replace('"', " ").split() if tok)
-        if not cleaned:
-            return []
-        fts_query = " AND ".join(f'"{tok}"' for tok in cleaned.split())
-        with self._connect(self.index_path) as conn:
+    def get_search_facets(self) -> dict[str, Any]:
+        # Return local UI dropdown years and indexed total count.
+        with self._lock, self._connect(self.index_path) as conn:
+            yrs = [str(r["year"]) for r in conn.execute("SELECT DISTINCT year FROM media_fts WHERE year != '' ORDER BY year DESC").fetchall()]
+            total_row = conn.execute("SELECT COUNT(*) AS cnt FROM media_fts").fetchone()
+            return {"years": yrs, "indexed": int(total_row["cnt"]) if total_row else 0}
+
+    def search_fts(
+        self,
+        query: str,
+        limit: int = 50,
+        year: str = "",
+        media_type: str = "",
+    ) -> list[dict[str, Any]]:
+        # Execute crash-safe FTS5 search supporting natural tokens and optional year/type filters.
+        tokens = re.findall(r"[0-9A-Za-z_]+", query)
+        clauses: list[str] = []
+        if tokens:
+            clauses.append(" AND ".join(f'"{tok}"' for tok in tokens))
+        if year.strip().isdigit():
+            clauses.append(f'year : "{year.strip()}"')
+        if media_type.strip() in {"image", "video"}:
+            clauses.append(f'media_type : "{media_type.strip()}"')
+        if not clauses:
+            with self._lock, self._connect(self.index_path) as conn:
+                rows = conn.execute(
+                    """
+                    SELECT rel_path, year, month, day, people, summary, tags, ocr_text,
+                           substr(transcript, 1, 240) AS transcript_snippet, media_type, setting, event_type, 0.0 AS rank
+                    FROM media_fts
+                    ORDER BY year DESC, month DESC, day DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
+                return [dict(row) for row in rows]
+        fts_query = " AND ".join(clauses)
+        with self._lock, self._connect(self.index_path) as conn:
             rows = conn.execute(
                 """
                 SELECT rel_path, year, month, day, people, summary, tags, ocr_text,
+                       substr(transcript, 1, 240) AS transcript_snippet, media_type, setting, event_type,
                        bm25(media_fts) AS rank
                 FROM media_fts
                 WHERE media_fts MATCH ?

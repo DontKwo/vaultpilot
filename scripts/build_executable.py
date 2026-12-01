@@ -5,7 +5,7 @@ import sys
 
 
 def build_bundle() -> int:
-    # Package main.py, GUI assets, and brand icon via PyInstaller.
+    # Package main.py, GUI assets, Whisper VAD data, HEIC bindings, and brand icon.
     root = Path(__file__).resolve().parents[1]
     sep = ";" if sys.platform == "win32" else ":"
     icon_file = root / "assets" / ("icon.ico" if sys.platform == "win32" else "icon.png")
@@ -26,6 +26,10 @@ def build_bundle() -> int:
         f"{root / 'src' / 'vaultpilot' / 'gui'}{sep}vaultpilot/gui",
         "--add-data",
         f"{root / 'assets'}{sep}assets",
+        "--collect-data",
+        "faster_whisper",
+        "--hidden-import",
+        "pillow_heif",
         "--exclude-module",
         "pytest",
         "--exclude-module",
