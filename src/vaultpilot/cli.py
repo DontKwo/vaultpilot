@@ -9,7 +9,7 @@ from vaultpilot.config import AppConfig, load_config, load_prompts, reset_prompt
 from vaultpilot.db import ArchiveDatabase
 from vaultpilot.gui.server import capture_screenshot, launch_desktop_gui, run_self_test, start_local_server
 from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, start_immich_stack
-from vaultpilot.orchestrator import run_autopilot, run_full_pipeline
+from vaultpilot.orchestrator import run_autopilot, run_diff_sync, run_full_pipeline
 from vaultpilot.preflight import apply_recommended_models, execute_install_step, inspect_tools, run_auto_setup
 from vaultpilot.storage import build_format_plan, evaluate_drive_health, execute_format_volume, mirror_archive_backup
 from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge
@@ -135,6 +135,31 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) ->
     result = run_full_pipeline(cfg, stages=stages, write_exif=bool(args.write_exif), on_event=print)
     print(json.dumps(result, indent=2))
     return 0
+
+
+def _cmd_sync_diffs(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    # Run incremental diff sync for new files, renames, EXIF edits, and newly named Immich people.
+    if args.archive:
+        cfg.archive_dir = args.archive
+    if args.source:
+        cfg.source_mode = args.source
+    if args.rclone_remote:
+        cfg.rclone_remote = args.rclone_remote
+    if args.backup:
+        cfg.backup_dir = args.backup
+    if args.write_exif:
+        cfg.write_exif_dates = True
+    save_config(cfg, cfg_path)
+    result = run_diff_sync(
+        cfg,
+        include_backup=bool(cfg.backup_dir and not args.skip_backup),
+        verify_backup=bool(args.verify_backup),
+        retry_errors=bool(args.retry_errors),
+        redacted=bool(args.redacted),
+        on_event=print,
+    )
+    print(json.dumps(result, indent=2))
+    return 0 if result.get("ok") else 1
 
 
 def _cmd_search(cfg: AppConfig, args: argparse.Namespace) -> int:
@@ -290,6 +315,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--stages", type=str, default="")
     p_run.add_argument("--write-exif", action="store_true")
 
+    p_diff = sub.add_parser("sync-diffs", help="Sync only new, renamed, modified, or face-tagged items cleanly")
+    p_diff.add_argument("--archive", type=str, default="")
+    p_diff.add_argument("--source", choices=["local", "rclone"], default="")
+    p_diff.add_argument("--rclone-remote", type=str, default="")
+    p_diff.add_argument("--backup", type=str, default="")
+    p_diff.add_argument("--verify-backup", action="store_true")
+    p_diff.add_argument("--skip-backup", action="store_true")
+    p_diff.add_argument("--write-exif", action="store_true")
+    p_diff.add_argument("--retry-errors", action="store_true")
+    p_diff.add_argument("--redacted", action="store_true")
+
     p_search = sub.add_parser("search", help="Search local archive FTS5 index")
     p_search.add_argument("query", type=str)
     p_search.add_argument("--year", type=str, default="")
@@ -369,6 +405,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_setup(cfg, args, cfg_path)
     if args.command == "run":
         return _cmd_run(cfg, args, cfg_path)
+    if args.command == "sync-diffs":
+        return _cmd_sync_diffs(cfg, args, cfg_path)
     if args.command == "search":
         return _cmd_search(cfg, args)
     if args.command == "immich":

@@ -15,7 +15,7 @@ Cloud AI assistants (Antigravity, Claude Code, Codex, Cursor, Copilot, or Gemini
 - `vaultpilot storage drives` (drive letters/mounts, filesystems, and free GB only).
 - `vaultpilot configure` (writes settings to `config.yaml` without reading archive folders).
 - `vaultpilot immich generate|up|tailscale-up` (writes read-only `:ro` compose and manages containers/Tailscale Serve).
-- `vaultpilot autopilot --redacted` / `vaultpilot storage mirror --redacted`.
+- `vaultpilot autopilot --redacted` / `vaultpilot sync-diffs --redacted` / `vaultpilot storage mirror --redacted`.
 - `vaultpilot supervisor status|prompts|control|serve` (returns redacted numeric counts, stage, ETA, VRAM metrics, and error code counts only).
 
 ## 2. Fresh-PC Setup Playbook (From Cloned Repo)

@@ -12,7 +12,7 @@ import webview
 from vaultpilot.config import apply_config_updates, load_config, load_prompts, reset_prompts, save_config, save_prompts
 from vaultpilot.db import ArchiveDatabase
 from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, probe_immich_health, start_immich_stack
-from vaultpilot.orchestrator import run_autopilot, run_full_pipeline
+from vaultpilot.orchestrator import run_autopilot, run_diff_sync, run_full_pipeline
 from vaultpilot.preflight import apply_recommended_models, execute_install_step, inspect_tools, run_auto_setup
 from vaultpilot.storage import build_format_plan, evaluate_drive_health, execute_format_volume, mirror_archive_backup
 from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge
@@ -294,6 +294,22 @@ class VaultPilotApi:
                 stages=stages,
                 write_exif=exif_flag,
                 on_event=lambda m: self._append_log("pipeline", m),
+            ),
+        )
+
+    def start_diff_sync(self, channel: str = "pipeline", include_backup: bool = False, verify_backup: bool = True) -> dict[str, Any]:
+        # Run incremental diff sync in background so only new/changed/renamed/face-tagged items run.
+        cfg = load_config(self._config_path)
+        if not cfg.archive_dir:
+            return {"ok": False, "message": "Set target archive directory before starting diff sync."}
+        target_ch = channel if channel in {"autopilot", "pipeline"} else "pipeline"
+        return self._launch_worker(
+            target_ch,
+            lambda: run_diff_sync(
+                cfg,
+                include_backup=bool(include_backup and cfg.backup_dir),
+                verify_backup=verify_backup,
+                on_event=lambda m: self._append_log(target_ch, m),
             ),
         )
 

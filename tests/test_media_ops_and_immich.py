@@ -79,6 +79,29 @@ def test_stages_incremental_audit_dates_dupes_and_xmp(tmp_path: Path) -> None:
     assert "People|Alex" in xml_body
     assert len(db.search_fts("car 2005 Alex")) == 1
 
+    # Rename file and verify captions move seamlessly without VLM re-run and old path prunes.
+    renamed = archive / "2005" / "car_renamed.jpg"
+    img1.rename(renamed)
+    if sidecar.exists():
+        sidecar.unlink()
+    rename_audit = run_stage0_audit(archive, db, work)
+    assert rename_audit["renamed_moved"] == 1
+    assert rename_audit["deleted_pruned"] == 0
+    assert "2005/car_renamed.jpg" not in [row["rel_path"] for row in db.list_pending_vlm()]
+    run_stage1_dates(archive, db, write_exif=False)
+    xmp_moved = run_stage5_xmp_and_fts(archive, db)
+    assert xmp_moved["xmp_written"] == 1
+    assert Path(f"{renamed}.xmp").is_file()
+    hits_renamed = db.search_fts("car 2005 Alex")
+    assert [h["rel_path"] for h in hits_renamed] == ["2005/car_renamed.jpg"]
+
+    # Modify file bytes externally and verify only modified item queues for re-categorization.
+    Image.new("RGB", (72, 72), color=(40, 180, 90)).save(renamed, format="JPEG")
+    mod_audit = run_stage0_audit(archive, db, work)
+    assert mod_audit["modified_files"] == 1
+    assert [row["rel_path"] for row in db.list_pending_dates()] == ["2005/car_renamed.jpg"]
+    assert "2005/car_renamed.jpg" in [row["rel_path"] for row in db.list_pending_vlm()]
+
 
 def test_build_xmp_escapes_xml_specials() -> None:
     xml_out = build_xmp_sidecar_xml("Tom & Jerry <1999>", ["a&b"], ["People|O'Connor"], "1999-05-01")

@@ -122,403 +122,417 @@
       "sequence_number": 17
     },
     {
-      "control_id": "autopilot.start_btn",
+      "control_id": "autopilot.sync_diffs_btn",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
       "sequence_number": 18
     },
     {
-      "control_id": "tabs.setup",
+      "control_id": "autopilot.start_btn",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
       "sequence_number": 19
     },
     {
-      "control_id": "setup.source_mode",
+      "control_id": "tabs.setup",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
       "sequence_number": 20
     },
     {
-      "control_id": "setup.rclone_remote",
-      "input_kind": "keyboard",
+      "control_id": "setup.source_mode",
+      "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
       "sequence_number": 21
     },
     {
-      "control_id": "setup.archive_dir",
+      "control_id": "setup.rclone_remote",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
       "sequence_number": 22
     },
     {
+      "control_id": "setup.archive_dir",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 23
+    },
+    {
       "control_id": "setup.browse_archive",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 23
+      "sequence_number": 24
     },
     {
       "control_id": "setup.work_dir",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 24
+      "sequence_number": 25
     },
     {
       "control_id": "setup.browse_work",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 25
+      "sequence_number": 26
     },
     {
       "control_id": "setup.vlm_model",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 26
+      "sequence_number": 27
     },
     {
       "control_id": "setup.whisper_model",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 27
+      "sequence_number": 28
     },
     {
       "control_id": "setup.enable_whisper",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 28
+      "sequence_number": 29
     },
     {
       "control_id": "setup.write_exif",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 29
+      "sequence_number": 30
     },
     {
       "control_id": "setup.enable_lossless",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 30
+      "sequence_number": 31
     },
     {
       "control_id": "setup.apply_recommended",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 31
+      "sequence_number": 32
     },
     {
       "control_id": "setup.save_config",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 32
+      "sequence_number": 33
     },
     {
       "control_id": "setup.refresh_preflight",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 33
+      "sequence_number": 34
     },
     {
       "control_id": "setup.confirm_system",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 34
+      "sequence_number": 35
     },
     {
       "control_id": "setup.auto_setup",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 35
+      "sequence_number": 36
     },
     {
       "control_id": "tabs.pipeline",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 36
+      "sequence_number": 37
     },
     {
       "control_id": "pipeline.pause",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 37
+      "sequence_number": 38
     },
     {
       "control_id": "pipeline.resume",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 38
+      "sequence_number": 39
     },
     {
       "control_id": "pipeline.retry_errors",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 39
+      "sequence_number": 40
     },
     {
       "control_id": "pipeline.stop",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 40
-    },
-    {
-      "control_id": "pipeline.run_all",
-      "input_kind": "mouse",
-      "trusted": true,
-      "control_state": "enabled",
       "sequence_number": 41
     },
     {
-      "control_id": "tabs.immich",
+      "control_id": "pipeline.run_diffs",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
       "sequence_number": 42
     },
     {
-      "control_id": "immich.compose_dir",
-      "input_kind": "keyboard",
+      "control_id": "pipeline.run_all",
+      "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
       "sequence_number": 43
     },
     {
-      "control_id": "immich.browse_compose",
+      "control_id": "tabs.immich",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
       "sequence_number": 44
     },
     {
-      "control_id": "immich.cloudflare_token",
+      "control_id": "immich.compose_dir",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
       "sequence_number": 45
     },
     {
+      "control_id": "immich.browse_compose",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 46
+    },
+    {
+      "control_id": "immich.cloudflare_token",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 47
+    },
+    {
       "control_id": "immich.domain",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 46
+      "sequence_number": 48
     },
     {
       "control_id": "immich.access_mode",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 47
+      "sequence_number": 49
     },
     {
       "control_id": "immich.generate_compose",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 48
+      "sequence_number": 50
     },
     {
       "control_id": "immich.start_stack",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 49
+      "sequence_number": 51
     },
     {
       "control_id": "immich.tailscale_serve",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 50
+      "sequence_number": 52
     },
     {
       "control_id": "storage.refresh_drives",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 51
+      "sequence_number": 53
     },
     {
       "control_id": "storage.backup_dir",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 52
+      "sequence_number": 54
     },
     {
       "control_id": "storage.browse_backup",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 53
+      "sequence_number": 55
     },
     {
       "control_id": "storage.verify_mirror",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 54
+      "sequence_number": 56
     },
     {
       "control_id": "storage.mirror_btn",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 55
+      "sequence_number": 57
     },
     {
       "control_id": "storage.format_drive",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 56
+      "sequence_number": 58
     },
     {
       "control_id": "storage.format_fs",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 57
+      "sequence_number": 59
     },
     {
       "control_id": "storage.format_label",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 58
+      "sequence_number": 60
     },
     {
       "control_id": "storage.format_preview",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 59
+      "sequence_number": 61
     },
     {
       "control_id": "storage.format_token",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 60
+      "sequence_number": 62
     },
     {
       "control_id": "storage.format_confirm",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 61
+      "sequence_number": 63
     },
     {
       "control_id": "storage.format_execute",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 62
+      "sequence_number": 64
     },
     {
       "control_id": "tabs.search",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 63
+      "sequence_number": 65
     },
     {
       "control_id": "search.query_input",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 64
+      "sequence_number": 66
     },
     {
       "control_id": "search.year_filter",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 65
+      "sequence_number": 67
     },
     {
       "control_id": "search.type_filter",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 66
+      "sequence_number": 68
     },
     {
       "control_id": "search.submit_btn",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 67
+      "sequence_number": 69
     },
     {
       "control_id": "tabs.supervisor",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 68
+      "sequence_number": 70
     },
     {
       "control_id": "supervisor.prompt_system",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 69
+      "sequence_number": 71
     },
     {
       "control_id": "supervisor.prompt_user",
       "input_kind": "keyboard",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 70
+      "sequence_number": 72
     },
     {
       "control_id": "supervisor.save_prompts",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 71
+      "sequence_number": 73
     },
     {
       "control_id": "supervisor.reset_prompts",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 72
+      "sequence_number": 74
     },
     {
       "control_id": "supervisor.toggle_bridge",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 73
+      "sequence_number": 75
     },
     {
       "control_id": "tabs.autopilot",
       "input_kind": "mouse",
       "trusted": true,
       "control_state": "enabled",
-      "sequence_number": 74
+      "sequence_number": 76
     }
   ],
   "cases": [

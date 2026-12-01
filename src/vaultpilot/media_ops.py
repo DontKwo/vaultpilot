@@ -131,24 +131,31 @@ def run_stage0_audit(
     force_reaudit: bool = False,
     on_progress: Callable[[str], None] | None = None,
 ) -> dict[str, int]:
-    # Walk archive incrementally using (size, mtime_ns), verify headers, and save manifest.sha256.
+    # Walk archive incrementally using (size, mtime_ns), carry captions across renames, and prune removed files.
     existing = db.get_audit_index()
     manifest_lines: list[str] = []
     corrupt_rows: list[list[str]] = []
+    seen_rels: set[str] = set()
     total = 0
     skipped_cached = 0
     optimized_jpegs = 0
+    new_files = 0
+    modified_files = 0
+    carried_files = 0
+    interrupted = False
 
     with db.batch_pipeline() as conn:
         for root, _, files in os.walk(archive_dir):
             for fname in sorted(files):
                 if wait_if_paused_or_stopped(db):
+                    interrupted = True
                     break
                 full = Path(root) / fname
                 media_type = classify_media_type(full)
                 if media_type == "other":
                     continue
                 rel = full.relative_to(archive_dir).as_posix()
+                seen_rels.add(rel)
                 stat_info = full.stat()
                 size_bytes = stat_info.st_size
                 mtime_ns = stat_info.st_mtime_ns
@@ -172,7 +179,13 @@ def run_stage0_audit(
                         mtime_ns = stat_info.st_mtime_ns
                         optimized_jpegs += 1
                     sha = compute_sha256(full)
-                    db.upsert_audit_item(rel, sha, size_bytes, media_type, corrupt=not healthy, mtime_ns=mtime_ns, conn=conn)
+                    status = db.upsert_audit_item(rel, sha, size_bytes, media_type, corrupt=not healthy, mtime_ns=mtime_ns, conn=conn)
+                    if status == "new":
+                        new_files += 1
+                    elif status == "modified":
+                        modified_files += 1
+                    elif status == "moved":
+                        carried_files += 1
 
                 manifest_lines.append(f"{sha}  {rel}")
                 if not healthy:
@@ -180,6 +193,12 @@ def run_stage0_audit(
                 total += 1
                 if on_progress and total % 250 == 0:
                     on_progress(f"Stage 0 audit: {total} files scanned ({skipped_cached} cached)...")
+            if interrupted:
+                break
+
+    prune_stats = {"pruned": 0, "renamed_moved": 0, "deleted": 0}
+    if not interrupted:
+        prune_stats = db.prune_missing_items(seen_rels)
 
     manifest_tmp = work_dir / "manifest.sha256.tmp"
     manifest_tmp.write_text("\n".join(manifest_lines) + ("\n" if manifest_lines else ""), encoding="utf-8")
@@ -191,7 +210,17 @@ def run_stage0_audit(
         writer.writerow(["rel_path", "media_type", "size_bytes"])
         writer.writerows(corrupt_rows)
     corrupt_tmp.replace(work_dir / "corrupt_report.csv")
-    return {"total": total, "corrupt": len(corrupt_rows), "cached": skipped_cached, "optimized_jpeg": optimized_jpegs}
+    return {
+        "total": total,
+        "corrupt": len(corrupt_rows),
+        "cached": skipped_cached,
+        "optimized_jpeg": optimized_jpegs,
+        "new_files": new_files,
+        "modified_files": modified_files,
+        "carried_or_moved": carried_files,
+        "renamed_moved": prune_stats["renamed_moved"],
+        "deleted_pruned": prune_stats["deleted"],
+    }
 
 
 def _read_pillow_exif_date(path: Path) -> str:
@@ -279,8 +308,15 @@ def run_stage1_dates(
                 updated += 1
             else:
                 inferred = infer_date_from_path(rel)
-                if inferred and write_exif:
-                    _write_embedded_date(full, inferred)
+                if inferred and write_exif and _write_embedded_date(full, inferred):
+                    st_after = full.stat()
+                    db.refresh_file_fingerprint(
+                        rel,
+                        compute_sha256(full),
+                        st_after.st_size,
+                        st_after.st_mtime_ns,
+                        conn=conn,
+                    )
                 source = "path" if inferred else "unknown"
                 db.set_date_info(rel, date_iso=inferred, date_source=source, conn=conn)
                 updated += 1

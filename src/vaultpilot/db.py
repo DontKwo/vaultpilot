@@ -161,39 +161,118 @@ class ArchiveDatabase:
         corrupt: bool,
         mtime_ns: int = 0,
         conn: sqlite3.Connection | None = None,
-    ) -> None:
-        # Insert or refresh audited item without resetting downstream progress if hash matches.
+    ) -> str:
+        # Insert, update, or migrate audited row across renames without losing AI work on identical bytes.
         now = utc_now_iso()
+        corrupt_int = 1 if corrupt else 0
 
-        def _apply(active_conn: sqlite3.Connection) -> None:
+        def _apply(active_conn: sqlite3.Connection) -> str:
             existing = active_conn.execute("SELECT sha256 FROM media_items WHERE rel_path = ?", (rel_path,)).fetchone()
-            if existing and existing["sha256"] == sha256 and sha256:
+            if existing:
+                if existing["sha256"] == sha256 and sha256:
+                    active_conn.execute(
+                        "UPDATE media_items SET audited = 1, mtime_ns = ?, corrupt_flag = ?, updated_at = ? WHERE rel_path = ?",
+                        (mtime_ns, corrupt_int, now, rel_path),
+                    )
+                    return "unchanged"
+                transcribed_val = 0 if media_type == "video" else 1
                 active_conn.execute(
-                    "UPDATE media_items SET audited = 1, mtime_ns = ?, corrupt_flag = ?, updated_at = ? WHERE rel_path = ?",
-                    (mtime_ns, 1 if corrupt else 0, now, rel_path),
+                    """
+                    UPDATE media_items
+                    SET sha256 = ?, size_bytes = ?, mtime_ns = ?, media_type = ?, audited = 1,
+                        corrupt_flag = ?, dated = 0, duped = 0, phash_hex = '',
+                        transcribed = ?, captioned = 0, xmp_dirty = 1, last_error_code = '', updated_at = ?
+                    WHERE rel_path = ?
+                    """,
+                    (sha256, size_bytes, mtime_ns, media_type, corrupt_int, transcribed_val, now, rel_path),
                 )
-                return
+                return "modified"
+
+            if sha256 and not corrupt:
+                donor = active_conn.execute(
+                    """
+                    SELECT phash_hex, people_json, transcript_text, vlm_json, transcribed, captioned
+                    FROM media_items
+                    WHERE sha256 = ? AND corrupt_flag = 0
+                    ORDER BY captioned DESC, transcribed DESC
+                    LIMIT 1
+                    """,
+                    (sha256,),
+                ).fetchone()
+                if donor and (donor["captioned"] or donor["transcribed"] or donor["phash_hex"] or donor["people_json"] != "[]"):
+                    active_conn.execute(
+                        """
+                        INSERT INTO media_items (
+                            rel_path, sha256, size_bytes, mtime_ns, media_type, phash_hex,
+                            people_json, transcript_text, vlm_json,
+                            audited, dated, duped, transcribed, captioned, xmp_written, xmp_dirty, corrupt_flag, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, ?, ?, 0, 1, 0, ?)
+                        """,
+                        (
+                            rel_path,
+                            sha256,
+                            size_bytes,
+                            mtime_ns,
+                            media_type,
+                            str(donor["phash_hex"] or ""),
+                            str(donor["people_json"] or "[]"),
+                            str(donor["transcript_text"] or ""),
+                            str(donor["vlm_json"] or ""),
+                            int(donor["transcribed"] or 0),
+                            int(donor["captioned"] or 0),
+                            now,
+                        ),
+                    )
+                    return "moved"
+
             active_conn.execute(
                 """
                 INSERT INTO media_items (rel_path, sha256, size_bytes, mtime_ns, media_type, audited, corrupt_flag, updated_at)
                 VALUES (?, ?, ?, ?, ?, 1, ?, ?)
-                ON CONFLICT(rel_path) DO UPDATE SET
-                    sha256 = excluded.sha256,
-                    size_bytes = excluded.size_bytes,
-                    mtime_ns = excluded.mtime_ns,
-                    media_type = excluded.media_type,
-                    audited = 1,
-                    corrupt_flag = excluded.corrupt_flag,
-                    updated_at = excluded.updated_at
                 """,
-                (rel_path, sha256, size_bytes, mtime_ns, media_type, 1 if corrupt else 0, now),
+                (rel_path, sha256, size_bytes, mtime_ns, media_type, corrupt_int, now),
             )
+            return "new"
 
         if conn is not None:
-            _apply(conn)
+            return _apply(conn)
+        with self._lock, self._connect(self.pipeline_path) as own:
+            return _apply(own)
+
+    def refresh_file_fingerprint(
+        self,
+        rel_path: str,
+        sha256: str,
+        size_bytes: int,
+        mtime_ns: int,
+        conn: sqlite3.Connection | None = None,
+    ) -> None:
+        # Update file size, mtime, and SHA-256 after local EXIF writes so next audit stays cached.
+        sql = "UPDATE media_items SET sha256 = ?, size_bytes = ?, mtime_ns = ?, updated_at = ? WHERE rel_path = ?"
+        params = (sha256, size_bytes, mtime_ns, utc_now_iso(), rel_path)
+        if conn is not None:
+            conn.execute(sql, params)
             return
         with self._lock, self._connect(self.pipeline_path) as own:
-            _apply(own)
+            own.execute(sql, params)
+
+    def prune_missing_items(self, seen_rel_paths: set[str]) -> dict[str, int]:
+        # Remove deleted or moved-away paths from pipeline.db and archive_index.db after full Stage 0 walk.
+        with self._lock, self._connect(self.pipeline_path) as conn:
+            rows = conn.execute("SELECT rel_path, sha256 FROM media_items").fetchall()
+            present_hashes = {str(r["sha256"]) for r in rows if str(r["rel_path"]) in seen_rel_paths and r["sha256"]}
+            missing = [(str(r["rel_path"]), str(r["sha256"])) for r in rows if str(r["rel_path"]) not in seen_rel_paths]
+            if not missing:
+                return {"pruned": 0, "renamed_moved": 0, "deleted": 0}
+            moved = sum(1 for _, sha in missing if sha and sha in present_hashes)
+            deleted = len(missing) - moved
+            missing_rows = [(path,) for path, _ in missing]
+            conn.executemany("DELETE FROM media_items WHERE rel_path = ?", missing_rows)
+
+        with self._lock, self._connect(self.index_path) as idx_conn:
+            idx_conn.executemany("DELETE FROM media_fts WHERE rel_path = ?", missing_rows)
+
+        return {"pruned": len(missing_rows), "renamed_moved": moved, "deleted": deleted}
 
     def set_date_info(
         self,
@@ -244,6 +323,32 @@ class ArchiveDatabase:
                 "UPDATE media_items SET people_json = ?, xmp_dirty = 1, updated_at = ? WHERE rel_path = ?",
                 (json.dumps(people), utc_now_iso(), rel_path),
             )
+
+    def update_people_diff(self, rel_path: str, people: list[str], mark_recaption: bool = True) -> None:
+        # Update changed Immich face labels and optionally requeue item for differential VLM captioning.
+        with self._lock, self._connect(self.pipeline_path) as conn:
+            if mark_recaption:
+                conn.execute(
+                    "UPDATE media_items SET people_json = ?, xmp_dirty = 1, captioned = 0, updated_at = ? WHERE rel_path = ?",
+                    (json.dumps(people), utc_now_iso(), rel_path),
+                )
+            else:
+                conn.execute(
+                    "UPDATE media_items SET people_json = ?, xmp_dirty = 1, updated_at = ? WHERE rel_path = ?",
+                    (json.dumps(people), utc_now_iso(), rel_path),
+                )
+
+    def get_people_state_map(self) -> dict[str, list[str]]:
+        # Return rel_path -> saved people list for detecting differential Immich face-name updates.
+        with self._lock, self._connect(self.pipeline_path) as conn:
+            rows = conn.execute("SELECT rel_path, people_json FROM media_items WHERE corrupt_flag = 0").fetchall()
+            out: dict[str, list[str]] = {}
+            for row in rows:
+                try:
+                    out[str(row["rel_path"])] = sorted(str(p) for p in json.loads(row["people_json"] or "[]") if str(p))
+                except Exception:
+                    out[str(row["rel_path"])] = []
+            return out
 
     def set_vlm_result(self, rel_path: str, vlm_json: str) -> None:
         # Persist structured VLM JSON output, clear error code, and mark XMP dirty.

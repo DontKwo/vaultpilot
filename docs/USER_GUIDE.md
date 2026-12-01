@@ -13,7 +13,11 @@ VaultPilot orchestrates a local media archive workflow without uploading photos,
   ```bash
   vaultpilot autopilot --archive "media-archive" --backup "backup-archive" --mode tailscale --yes-system --verify-backup --redacted
   ```
-- Everything runs sequentially in one flow: drive health check, prerequisite + model downloads, Immich + Tailscale HTTPS setup, incremental audit/date/duplicate/Whisper/VLM/XMP enrichment, and optional SHA-256 verified backup mirroring. Pass `--redacted` when delegating execution to a cloud AI assistant so mismatch filenames stay private.
+- **Rerun Diffs Only (New Cloud Files, Renames, Metadata Edits, or Named Immich People)**:
+  ```bash
+  vaultpilot sync-diffs --redacted --verify-backup
+  ```
+- Everything runs incrementally: unchanged files stay skipped across `rclone --update`, Stage 0 `(size, mtime_ns)`, Stage 4 VLM, and `/FFT` backup mirrors. Renames preserve existing AI captions via SHA-256 and update `.xmp` + search paths automatically. Pass `--redacted` when delegating execution to a cloud AI assistant so mismatch filenames stay private.
 
 ## 1. Setup & Source Modes
 - **Local Folder / External Drive**: Point directly to an existing photo/video directory (skips `rclone` completely).

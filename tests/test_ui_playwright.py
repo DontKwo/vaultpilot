@@ -57,6 +57,7 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
         with (
             patch("vaultpilot.gui.api.run_auto_setup", return_value={"ok": True}),
             patch("vaultpilot.gui.api.run_autopilot", return_value={"ok": True, "urls": {"local_immich": "http://localhost:2283"}}),
+            patch("vaultpilot.gui.api.run_diff_sync", return_value={"ok": True, "diff_summary": {"new_files": 0}}),
             patch("vaultpilot.gui.api.run_full_pipeline", return_value={"audit": {"total": 1}}),
             patch("vaultpilot.gui.api.probe_immich_health", return_value=True),
             patch("vaultpilot.gui.api.get_tailscale_status", return_value={"installed": True, "running": True, "state": "Running", "dns_name": "vault.tail.ts.net"}),
@@ -124,6 +125,9 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
             seq = _record_interaction(interactions, "autopilot.resume_btn", "mouse", seq)
             page.click('[data-testid="autopilot.stop_btn"]')
             seq = _record_interaction(interactions, "autopilot.stop_btn", "mouse", seq)
+            page.click('[data-testid="autopilot.sync_diffs_btn"]')
+            seq = _record_interaction(interactions, "autopilot.sync_diffs_btn", "mouse", seq)
+            page.wait_for_timeout(150)
             page.click('[data-testid="autopilot.start_btn"]')
             seq = _record_interaction(interactions, "autopilot.start_btn", "mouse", seq)
             page.wait_for_function("document.querySelector('#status-banner').textContent.includes('Autopilot')")
@@ -179,6 +183,9 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
             seq = _record_interaction(interactions, "pipeline.retry_errors", "mouse", seq)
             page.click('[data-testid="pipeline.stop"]')
             seq = _record_interaction(interactions, "pipeline.stop", "mouse", seq)
+            page.click('[data-testid="pipeline.run_diffs"]')
+            seq = _record_interaction(interactions, "pipeline.run_diffs", "mouse", seq)
+            page.wait_for_timeout(150)
             page.click('[data-testid="pipeline.run_all"]')
             seq = _record_interaction(interactions, "pipeline.run_all", "mouse", seq)
 

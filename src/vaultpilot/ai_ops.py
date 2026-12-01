@@ -126,7 +126,7 @@ def ensure_whisper_model(model_name: str, on_progress: Callable[[str], None] | N
 
 
 def run_rclone_pull(remote: str, dest_dir: Path, on_progress: Callable[[str], None] | None = None) -> dict[str, Any]:
-    # Stream cloud remote files straight to destination drive without caching on system disk.
+    # Stream only new or newer remote files onto destination drive without overwriting local sidecars or EXIF updates.
     rclone_bin = resolve_tool("rclone")
     if not rclone_bin:
         return {"ok": False, "message": "rclone binary not found."}
@@ -136,6 +136,13 @@ def run_rclone_pull(remote: str, dest_dir: Path, on_progress: Callable[[str], No
         "copy",
         remote,
         str(dest_dir),
+        "--update",
+        "--exclude",
+        "*.xmp",
+        "--exclude",
+        "*.srt",
+        "--exclude",
+        "*.tmp",
         "--transfers",
         "4",
         "--checkers",
@@ -366,13 +373,27 @@ def run_stage4_vlm(
     archive_dir: Path,
     db: ArchiveDatabase,
     people_map: dict[str, list[str]] | None = None,
+    recaption_on_people_change: bool = True,
     on_progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    # Run local VLM captioning sequentially with preflight check, circuit breaker, and pause/stop safety.
+    # Run local VLM captioning on new, changed, or newly face-tagged diff items cleanly.
+    people_diffs = 0
+    if people_map:
+        stored_people = db.get_people_state_map()
+        for rel_key, new_names in people_map.items():
+            if rel_key not in stored_people:
+                continue
+            normalized = sorted(str(person) for person in new_names if str(person))
+            if normalized != stored_people[rel_key]:
+                db.update_people_diff(rel_key, normalized, mark_recaption=recaption_on_people_change)
+                people_diffs += 1
+        if people_diffs and on_progress:
+            on_progress(f"Stage 4 VLM: queued {people_diffs} item(s) with updated Immich face names...")
+
     prompts = load_prompts(cfg)
     rows = db.list_pending_vlm()
     if not rows:
-        return {"captioned": 0, "ok": True}
+        return {"captioned": 0, "people_diffs": people_diffs, "ok": True}
 
     ready = ensure_ollama_model(cfg.ollama_url, cfg.vlm_model, on_progress=on_progress)
     ready_ok = bool(ready.get("ok"))
@@ -446,4 +467,4 @@ def run_stage4_vlm(
         finally:
             for fp in temp_frames:
                 fp.unlink(missing_ok=True)
-    return {"captioned": completed, "ok": True}
+    return {"captioned": completed, "people_diffs": people_diffs, "ok": True}

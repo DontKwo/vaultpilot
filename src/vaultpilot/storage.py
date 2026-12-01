@@ -238,6 +238,7 @@ def mirror_archive_backup(
     total_files = len(src_files)
     sys_name = platform.system().lower()
     copied = 0
+    skipped = 0
     robocopy_bin = resolve_tool("robocopy") if sys_name == "windows" else None
     rsync_bin = resolve_tool("rsync")
 
@@ -247,7 +248,7 @@ def mirror_archive_backup(
 
     if robocopy_bin:
         res = subprocess.run(
-            [robocopy_bin, str(src), str(dst), "/E", "/COPY:DAT", "/DCOPY:DAT", "/R:3", "/W:2", "/MT:8"],
+            [robocopy_bin, str(src), str(dst), "/E", "/FFT", "/COPY:DAT", "/DCOPY:DAT", "/R:3", "/W:2", "/MT:8"],
             capture_output=True,
             text=True,
             timeout=14400,
@@ -256,10 +257,19 @@ def mirror_archive_backup(
         )
         ok = res.returncode <= 7
         method = "robocopy"
-        copied = total_files if ok else 0
+        for line in res.stdout.splitlines():
+            clean = line.strip()
+            if clean.startswith("Files :"):
+                parts = clean.split()
+                if len(parts) >= 5 and parts[3].isdigit() and parts[4].isdigit():
+                    copied = int(parts[3])
+                    skipped = int(parts[4])
+                break
+        if ok and copied == 0 and skipped == 0 and (res.returncode & 1):
+            copied = 1
     elif rsync_bin:
         res = subprocess.run(
-            [rsync_bin, "-avh", f"{src}/", f"{dst}/"],
+            [rsync_bin, "-avh", "--itemize-changes", f"{src}/", f"{dst}/"],
             capture_output=True,
             text=True,
             timeout=14400,
@@ -268,17 +278,27 @@ def mirror_archive_backup(
         )
         ok = res.returncode == 0
         method = "rsync"
-        copied = total_files if ok else 0
+        if ok:
+            changed_lines = [ln for ln in res.stdout.splitlines() if ln.startswith((">f", "cf", "<f"))]
+            copied = len(changed_lines)
+            skipped = max(0, total_files - copied)
     else:
         for idx, item in enumerate(src_files, start=1):
             rel = item.relative_to(src)
             target = dst / rel
             target.parent.mkdir(parents=True, exist_ok=True)
-            if not target.exists() or target.stat().st_size != item.stat().st_size:
+            src_st = item.stat()
+            needs_copy = not target.exists()
+            if not needs_copy:
+                dst_st = target.stat()
+                needs_copy = dst_st.st_size != src_st.st_size or abs(dst_st.st_mtime - src_st.st_mtime) > 2.0
+            if needs_copy:
                 shutil.copy2(item, target)
                 copied += 1
+            else:
+                skipped += 1
             if on_progress and idx % 200 == 0:
-                on_progress(f"Mirror copy: checked {idx}/{total_files} files...")
+                on_progress(f"Mirror copy: checked {idx}/{total_files} files ({copied} updated, {skipped} unchanged)...")
         ok = True
         method = "python_copy2"
 
@@ -303,6 +323,7 @@ def mirror_archive_backup(
         "method": method,
         "total_source": total_files,
         "copied": copied,
+        "skipped": skipped,
         "verified": verified,
         "mismatch_count": len(mismatches),
         "mismatches": [] if redacted else mismatches[:20],

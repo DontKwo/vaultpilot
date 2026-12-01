@@ -174,3 +174,37 @@ def test_auto_setup_reports_action_required_and_redacted_mirror(tmp_path: Path) 
     assert mir["ok"] is True
     assert mir["mismatches"] == []
     assert mir["mismatch_count"] == 0
+
+
+def test_stage4_people_diff_only_requeues_updated_item(tmp_path: Path) -> None:
+    archive = tmp_path / "MediaArchive"
+    work = tmp_path / "work"
+    (archive / "2010").mkdir(parents=True)
+    unchanged = archive / "2010" / "tree.jpg"
+    updated = archive / "2010" / "family.jpg"
+    Image.new("RGB", (32, 32), color=(10, 120, 40)).save(unchanged, format="JPEG")
+    Image.new("RGB", (32, 32), color=(120, 60, 40)).save(updated, format="JPEG")
+
+    cfg = AppConfig(archive_dir=str(archive), work_dir=str(work), enable_whisper=False)
+    db = ArchiveDatabase(work)
+    run_stage0_audit(archive, db, work)
+    run_stage1_dates(archive, db, write_exif=False)
+
+    fake_vlm = {"summary": "Initial scene", "detailed_description": "Outdoor shot", "tags": ["outdoor"], "ocr_text": []}
+    with (
+        patch("vaultpilot.ai_ops.ensure_ollama_model", return_value={"ok": True, "already_present": True}),
+        patch("vaultpilot.ai_ops.call_ollama_vlm", return_value=fake_vlm),
+    ):
+        first = run_stage4_vlm(cfg, archive, db)
+    assert first["captioned"] == 2
+
+    named_vlm = {"summary": "Alex and Sam smiling", "detailed_description": "Portrait outdoors", "tags": ["portrait"], "ocr_text": []}
+    with (
+        patch("vaultpilot.ai_ops.ensure_ollama_model", return_value={"ok": True, "already_present": True}),
+        patch("vaultpilot.ai_ops.call_ollama_vlm", return_value=named_vlm),
+    ):
+        diff_run = run_stage4_vlm(cfg, archive, db, people_map={"2010/family.jpg": ["Alex", "Sam"]})
+    assert diff_run["people_diffs"] == 1
+    assert diff_run["captioned"] == 1
+    assert "Alex" in str(db.get_item("2010/family.jpg")["vlm_json"])
+    assert "Initial scene" in str(db.get_item("2010/tree.jpg")["vlm_json"])

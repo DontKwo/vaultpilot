@@ -217,7 +217,9 @@
 
     const isRunning = Boolean(state.running);
     byId("autopilot.start_btn").disabled = isRunning;
+    byId("autopilot.sync_diffs_btn").disabled = isRunning;
     byId("pipeline.run_all").disabled = isRunning;
+    byId("pipeline.run_diffs").disabled = isRunning;
     byId("recovery-banner").classList.toggle("hidden", !state.crash_recovery);
 
     if (state.bridge_url) {
@@ -454,6 +456,15 @@
       ]);
       showBanner(res.ok ? "Complete 1-Click Autopilot started." : (res.message || "Could not start Autopilot."), !res.ok);
     });
+    byId("autopilot.sync_diffs_btn").addEventListener("click", async () => {
+      await callApi("save_settings", [gatherSettingsPayload(true)]);
+      const res = await callApi("start_diff_sync", [
+        "autopilot",
+        byId("autopilot.include_backup").checked,
+        true
+      ]);
+      showBanner(res.ok ? "Incremental diff sync started (new, renamed, metadata, and face updates)." : (res.message || "Could not start diff sync."), !res.ok);
+    });
     byId("autopilot.pause_btn").addEventListener("click", async () => {
       await callApi("control_pipeline", ["pause"]);
       showBanner("Pause requested.", false);
@@ -498,6 +509,11 @@
       await callApi("save_settings", [gatherSettingsPayload(false)]);
       const res = await callApi("start_pipeline", [null, null]);
       showBanner(res.ok ? "Pipeline started." : (res.message || "Could not start."), !res.ok);
+    });
+    byId("pipeline.run_diffs").addEventListener("click", async () => {
+      await callApi("save_settings", [gatherSettingsPayload(false)]);
+      const res = await callApi("start_diff_sync", ["pipeline", false, true]);
+      showBanner(res.ok ? "Diff sync started (new, renamed, metadata, and face updates)." : (res.message || "Could not start diff sync."), !res.ok);
     });
     byId("pipeline.pause").addEventListener("click", async () => {
       await callApi("control_pipeline", ["pause"]);

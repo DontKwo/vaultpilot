@@ -88,6 +88,64 @@ def run_full_pipeline(
         raise
 
 
+def run_diff_sync(
+    cfg: AppConfig,
+    include_backup: bool = False,
+    verify_backup: bool = True,
+    write_exif: bool | None = None,
+    retry_errors: bool = False,
+    redacted: bool = False,
+    on_event: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    # Pull cloud diffs, process only new/changed/renamed/face-tagged items, and incrementally mirror backup.
+    if not cfg.archive_dir:
+        raise ValueError("archive_dir is required before running diff sync.")
+
+    def emit(msg: str) -> None:
+        if on_event:
+            on_event(msg)
+
+    db = ArchiveDatabase(cfg.resolved_work_dir())
+    cleared = db.clear_retryable_errors() if retry_errors else 0
+    if cleared:
+        emit(f"Cleared {cleared} retryable item error flag(s) before diff run.")
+
+    exif_flag = cfg.write_exif_dates if write_exif is None else bool(write_exif)
+    emit("Running incremental diff sync (only new, renamed, metadata-changed, or face-tagged items)...")
+    pipeline_res = run_full_pipeline(cfg, write_exif=exif_flag, on_event=emit)
+    audit = pipeline_res.get("audit", {})
+    vlm = pipeline_res.get("vlm", {})
+    xmp = pipeline_res.get("xmp", {})
+    whisper = pipeline_res.get("whisper", {})
+    ok = not (isinstance(vlm, dict) and vlm.get("ok") is False)
+
+    backup_res: dict[str, Any] = {}
+    if include_backup and cfg.backup_dir:
+        emit("Running incremental backup mirror for changed files...")
+        backup_res = mirror_archive_backup(
+            Path(cfg.archive_dir),
+            Path(cfg.backup_dir),
+            verify_hashes=verify_backup,
+            on_progress=emit,
+            redacted=redacted,
+        )
+        if not backup_res.get("ok"):
+            ok = False
+
+    diff_summary = {
+        "new_files": int(audit.get("new_files", 0)),
+        "modified_files": int(audit.get("modified_files", 0)),
+        "renamed_moved": int(audit.get("renamed_moved", 0)),
+        "deleted_pruned": int(audit.get("deleted_pruned", 0)),
+        "unchanged_skipped": int(audit.get("cached", 0)),
+        "whisper_transcribed": int(whisper.get("transcribed", 0)),
+        "people_diffs": int(vlm.get("people_diffs", 0)),
+        "vlm_captioned": int(vlm.get("captioned", 0)),
+        "xmp_written": int(xmp.get("xmp_written", 0)),
+    }
+    return {"ok": ok, "diff_summary": diff_summary, "pipeline": pipeline_res, "backup": backup_res}
+
+
 def run_autopilot(
     cfg: AppConfig,
     confirmed_system: bool = False,

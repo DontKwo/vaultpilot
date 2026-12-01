@@ -82,6 +82,14 @@ def test_cli_autopilot_one_command_and_supervisor_json(tmp_path: Path, capsys) -
     assert cfg_out["ok"] is True
     assert cfg_out["immich_access_mode"] == "tailscale"
 
+    with patch("vaultpilot.orchestrator.run_full_pipeline", return_value={"audit": {"new_files": 2, "cached": 10}, "vlm": {"captioned": 2, "people_diffs": 1, "ok": True}, "xmp": {"xmp_written": 3}}):
+        assert cli_main(["--config", str(cfg_path), "sync-diffs", "--archive", str(archive), "--redacted", "--skip-backup"]) == 0
+    raw_diff_out = capsys.readouterr().out
+    diff_out = json.loads(raw_diff_out[raw_diff_out.index("{") :])
+    assert diff_out["diff_summary"]["new_files"] == 2
+    assert diff_out["diff_summary"]["unchanged_skipped"] == 10
+    assert diff_out["diff_summary"]["people_diffs"] == 1
+
     assert cli_main(["--config", str(cfg_path), "supervisor", "status"]) == 0
     sup_out = json.loads(capsys.readouterr().out)
     assert sup_out["privacy_boundary"] == "sanitized_telemetry_only"
