@@ -1,0 +1,231 @@
+name: CI & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout VaultPilot
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Clone ai-dev-tools
+        shell: bash
+        run: git clone --depth 1 https://github.com/DontKwo/ai-dev-tools.git "${{ runner.temp }}/_aitools"
+
+      - name: Install Python Dependencies
+        run: uv sync --dev
+
+      - name: Run Strict Linter and Link Check
+        shell: bash
+        run: |
+          if ! uv run --no-project python "${{ runner.temp }}/_aitools/scripts/ai_linter.py" . --level strict --full --no-cache; then
+            cat "${{ runner.temp }}/_aitools/scripts"/lint_report_*.txt || true
+            exit 1
+          fi
+          uv run --no-project python "${{ runner.temp }}/_aitools/scripts/link_checker.py" .
+
+      - name: Run Unit Test Suite
+        env:
+          PYTHONPATH: src
+        run: uv run pytest -q
+
+      - name: Resolve Next SemVer Release Version
+        id: ver
+        shell: python
+        run: |
+          import os, re, subprocess
+          subprocess.run(["git", "fetch", "--tags", "--force"], check=False)
+          raw_tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
+          semvers = []
+          for t in raw_tags:
+              m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", t.strip())
+              if m:
+                  semvers.append(tuple(int(x) for x in m.groups()))
+          base = max(semvers) if semvers else (0, 1, 0)
+          next_ver = (base[0], base[1], base[2] + 1) if f"v{base[0]}.{base[1]}.{base[2]}" in raw_tags else base
+          ver_str = f"{next_ver[0]}.{next_ver[1]}.{next_ver[2]}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"version={ver_str}\ntag=v{ver_str}\n")
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+
+  build-windows:
+    needs: lint-and-test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Dependencies
+        run: uv sync --dev
+
+      - name: Build and Self-Test Windows Binary
+        run: |
+          uv run python scripts/build_executable.py
+          .\dist\VaultPilot.exe --self-test
+          .\dist\VaultPilot.exe --screenshot build/win_check.png
+          mkdir -Force release-assets | Out-Null
+          Copy-Item dist\VaultPilot.exe release-assets\VaultPilot-Windows.exe
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: release-assets/VaultPilot-Windows.exe
+
+  build-macos:
+    needs: lint-and-test
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Dependencies
+        run: uv sync --dev
+
+      - name: Build macOS App and DMG
+        run: |
+          uv run python scripts/build_executable.py
+          ./dist/VaultPilot.app/Contents/MacOS/VaultPilot --self-test
+          mkdir -p release-assets
+          hdiutil create -volname "VaultPilot" -srcfolder dist/VaultPilot.app -ov -format UDZO release-assets/VaultPilot-macOS.dmg
+
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-package
+          path: release-assets/VaultPilot-macOS.dmg
+
+  build-linux:
+    needs: lint-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Linux WebKit Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb
+
+      - name: Install Dependencies
+        run: uv sync --dev
+
+      - name: Build Linux Binary and Package
+        run: |
+          uv run python scripts/build_executable.py
+          xvfb-run -a ./dist/VaultPilot/VaultPilot --self-test
+          mkdir -p release-assets
+          tar -czf release-assets/VaultPilot-Linux.tar.gz -C dist VaultPilot
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-package
+          path: release-assets/VaultPilot-Linux.tar.gz
+
+  release:
+    needs: [lint-and-test, build-windows, build-macos, build-linux]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Collect Release Assets
+        run: |
+          mkdir -p dist-release
+          cp artifacts/windows-package/VaultPilot-Windows.exe dist-release/
+          cp artifacts/macos-package/VaultPilot-macOS.dmg dist-release/
+          cp artifacts/linux-package/VaultPilot-Linux.tar.gz dist-release/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.lint-and-test.outputs.tag }}
+          name: VaultPilot ${{ needs.lint-and-test.outputs.tag }}
+          prerelease: false
+          make_latest: "true"
+          generate_release_notes: true
+          files: |
+            dist-release/VaultPilot-Windows.exe
+            dist-release/VaultPilot-macOS.dmg
+            dist-release/VaultPilot-Linux.tar.gz
+
+  update-screenshots:
+    name: Refresh App Screenshots
+    needs: lint-and-test
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]')) || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Dependencies
+        run: |
+          uv sync --dev
+          uv run python -m playwright install --with-deps chromium
+
+      - name: Capture Screenshot and Commit if Changed
+        env:
+          PYTHONPATH: src
+        run: |
+          uv run python main.py --screenshot assets/screenshots/01_main.png
+          if [ -n "$(git status --porcelain assets/screenshots)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add assets/screenshots
+            git commit -m "chore(screenshots): refresh app screenshots [skip ci]"
+            git pull --rebase origin main || true
+            git push origin HEAD:main
+          fi

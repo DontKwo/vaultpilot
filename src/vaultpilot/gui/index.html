@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VaultPilot | Local Media AI Orchestrator</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="logo.png" alt="VaultPilot logo" class="brand-logo" />
+        <div>
+          <h1>VaultPilot</h1>
+          <p class="subtitle">Local Archive Orchestrator · Immich + Ollama + Whisper</p>
+        </div>
+      </div>
+      <div class="topbar-badges">
+        <span id="badge-gpu" class="pill pill-neutral">GPU: Checking...</span>
+        <span id="badge-privacy" class="pill pill-safe">Airgap: Active</span>
+      </div>
+    </header>
+
+    <nav class="tab-bar" role="tablist" aria-label="VaultPilot sections">
+      <button type="button" id="tabs.setup" class="tab-btn active" role="tab" aria-selected="true" data-tab="setup" data-testid="tabs.setup">1. Setup &amp; Tools</button>
+      <button type="button" id="tabs.pipeline" class="tab-btn" role="tab" aria-selected="false" data-tab="pipeline" data-testid="tabs.pipeline">2. Pipeline</button>
+      <button type="button" id="tabs.immich" class="tab-btn" role="tab" aria-selected="false" data-tab="immich" data-testid="tabs.immich">3. Immich &amp; Backup</button>
+      <button type="button" id="tabs.search" class="tab-btn" role="tab" aria-selected="false" data-tab="search" data-testid="tabs.search">4. Search</button>
+      <button type="button" id="tabs.supervisor" class="tab-btn" role="tab" aria-selected="false" data-tab="supervisor" data-testid="tabs.supervisor">5. Cloud AI Bridge</button>
+    </nav>
+
+    <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
+
+    <main class="content-area">
+      <section id="tab-setup" class="panel active" role="tabpanel">
+        <div class="grid-2">
+          <div class="card">
+            <h2>Source &amp; Local Paths</h2>
+            <p class="hint">Use an existing local drive/folder or stream from rclone without caching on your OS drive.</p>
+
+            <label class="field-label" for="setup.source_mode">Source Mode</label>
+            <select id="setup.source_mode" class="input" data-testid="setup.source_mode" aria-label="Source Mode">
+              <option value="local">Local Folder / External Drive (skip rclone)</option>
+              <option value="rclone">Cloud Pull via rclone</option>
+            </select>
+
+            <div id="rclone-remote-wrap" class="hidden">
+              <label class="field-label" for="setup.rclone_remote">rclone Remote Path</label>
+              <input id="setup.rclone_remote" class="input" type="text" placeholder="remote:archive" data-testid="setup.rclone_remote" aria-label="rclone Remote Path" />
+            </div>
+
+            <label class="field-label" for="setup.archive_dir">Archive Folder (Target / Source)</label>
+            <input id="setup.archive_dir" class="input" type="text" placeholder="media-archive" data-testid="setup.archive_dir" aria-label="Archive Folder" />
+
+            <label class="field-label" for="setup.work_dir">SSD Index &amp; Cache Folder</label>
+            <input id="setup.work_dir" class="input" type="text" placeholder=".vaultpilot/work" data-testid="setup.work_dir" aria-label="SSD Index Folder" />
+
+            <div class="grid-2-tight">
+              <div>
+                <label class="field-label" for="setup.vlm_model">Local Vision Model</label>
+                <input id="setup.vlm_model" class="input" type="text" value="qwen3-vl:4b" data-testid="setup.vlm_model" aria-label="Local Vision Model" />
+              </div>
+              <div>
+                <label class="field-label" for="setup.whisper_model">Whisper Model</label>
+                <input id="setup.whisper_model" class="input" type="text" value="large-v3-turbo" data-testid="setup.whisper_model" aria-label="Whisper Model" />
+              </div>
+            </div>
+
+            <div class="check-row">
+              <label><input id="setup.enable_whisper" type="checkbox" checked data-testid="setup.enable_whisper" aria-label="Enable Whisper video transcripts" /> Enable Whisper video transcripts</label>
+              <label><input id="setup.enable_lossless" type="checkbox" data-testid="setup.enable_lossless" aria-label="Optional 0%-loss JPEG optimize" /> Optional 0%-loss JPEG Huffman optimize (lossy disabled)</label>
+            </div>
+
+            <div class="btn-row">
+              <button type="button" id="setup.save_config" class="btn btn-primary" data-testid="setup.save_config">Save Settings</button>
+              <button type="button" id="setup.refresh_preflight" class="btn btn-secondary" data-testid="setup.refresh_preflight">Re-check Tools</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Preflight &amp; Auto-Installer</h2>
+            <p id="tier-recommendation" class="hint">Checking hardware VRAM recommendation...</p>
+            <div id="tools-list" class="tools-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-pipeline" class="panel" role="tabpanel">
+        <div class="card">
+          <div class="panel-header">
+            <div>
+              <h2>Sequential AI Enrichment Pipeline</h2>
+              <p class="hint">Runs Whisper before Ollama VLM so 8 GB GPUs never exceed VRAM. Original pixels remain untouched.</p>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="pipeline.run_all" class="btn btn-primary" data-testid="pipeline.run_all">Run Full Pipeline</button>
+              <button type="button" id="pipeline.pause" class="btn btn-secondary" data-testid="pipeline.pause">Pause</button>
+              <button type="button" id="pipeline.resume" class="btn btn-secondary" data-testid="pipeline.resume">Resume</button>
+              <button type="button" id="pipeline.stop" class="btn btn-danger" data-testid="pipeline.stop">Stop</button>
+            </div>
+          </div>
+
+          <div id="stats-grid" class="stats-grid">
+            <div class="stat-box"><span class="stat-k">Total Files</span><strong id="st-total" class="stat-v">0</strong></div>
+            <div class="stat-box"><span class="stat-k">Dated</span><strong id="st-dated" class="stat-v">0</strong></div>
+            <div class="stat-box"><span class="stat-k">Transcribed</span><strong id="st-transcribed" class="stat-v">0</strong></div>
+            <div class="stat-box"><span class="stat-k">VLM Captioned</span><strong id="st-captioned" class="stat-v">0</strong></div>
+            <div class="stat-box"><span class="stat-k">XMP Written</span><strong id="st-xmp" class="stat-v">0</strong></div>
+            <div class="stat-box"><span class="stat-k">Active Stage</span><strong id="st-stage" class="stat-v">idle</strong></div>
+          </div>
+
+          <label class="field-label" for="pipeline-logs">Live Orchestrator Output</label>
+          <pre id="pipeline-logs" class="log-box">Ready.</pre>
+        </div>
+      </section>
+
+      <section id="tab-immich" class="panel" role="tabpanel">
+        <div class="grid-2">
+          <div class="card">
+            <h2>Immich Photo Browser (:ro Mount)</h2>
+            <p class="hint">Mounts your archive read-only in Docker on localhost:2283 for Google Photos style browsing and InsightFace naming.</p>
+            <label class="field-label" for="immich.compose_dir">Immich Compose Directory (Fast SSD)</label>
+            <input id="immich.compose_dir" class="input" type="text" placeholder=".vaultpilot/immich" data-testid="immich.compose_dir" aria-label="Immich Compose Directory" />
+            <div class="btn-row">
+              <button type="button" id="immich.generate_compose" class="btn btn-secondary" data-testid="immich.generate_compose">Generate docker-compose.yml</button>
+              <button type="button" id="immich.start_stack" class="btn btn-primary" data-testid="immich.start_stack">Generate &amp; Start Immich</button>
+            </div>
+            <pre id="immich-output" class="log-box">No compose action run yet.</pre>
+          </div>
+
+          <div class="card">
+            <h2>Multi-Drive Replication Checklist</h2>
+            <p class="hint">After XMP sidecars and SHA-256 manifest finish, mirror the entire archive folder to backup drives:</p>
+            <pre class="log-box">Windows:
+robocopy "primary-drive" "backup-drive" /E /COPY:DAT /DCOPY:DAT /MT:8
+
+macOS / Linux:
+rsync -avh --progress "primary-drive/" "backup-drive/"</pre>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-search" class="panel" role="tabpanel">
+        <div class="card">
+          <h2>Instant FTS5 Archive Search</h2>
+          <p class="hint">Search across year, month, day, people, VLM scene descriptions, OCR text, and video Whisper transcripts.</p>
+          <div class="search-bar">
+            <input id="search.query_input" class="input" type="search" placeholder="Try: car 2005  or  lake  or  happy birthday" aria-label="Search archive query" data-testid="search.query_input" />
+            <button type="button" id="search.submit_btn" class="btn btn-primary" data-testid="search.submit_btn">Search</button>
+          </div>
+          <div id="search-results" class="search-results">
+            <p class="empty-state">Enter keywords above to query archive_index.db.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="tab-supervisor" class="panel" role="tabpanel">
+        <div class="grid-2">
+          <div class="card">
+            <h2>Local VLM Prompt Contract</h2>
+            <p class="hint">Cloud AI agents can tune these prompt templates without touching your photos or videos.</p>
+            <label class="field-label" for="supervisor.prompt_system">System Prompt</label>
+            <textarea id="supervisor.prompt_system" class="input textarea" rows="4" data-testid="supervisor.prompt_system" aria-label="System Prompt"></textarea>
+            <label class="field-label" for="supervisor.prompt_user">User Prompt Template</label>
+            <textarea id="supervisor.prompt_user" class="input textarea" rows="8" data-testid="supervisor.prompt_user" aria-label="User Prompt Template"></textarea>
+            <div class="btn-row">
+              <button type="button" id="supervisor.save_prompts" class="btn btn-primary" data-testid="supervisor.save_prompts">Save Prompts</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Sanitized Cloud AI Telemetry View</h2>
+            <p class="hint">Exact output returned by <code>vaultpilot supervisor status</code>. File paths, names, OCR, and transcripts are stripped.</p>
+            <pre id="supervisor-json" class="log-box">{}</pre>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

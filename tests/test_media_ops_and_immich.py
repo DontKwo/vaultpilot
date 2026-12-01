@@ -1,0 +1,89 @@
+"""Tests for media auditing, date parsing, perceptual dupes, XMP sidecars, and Immich compose."""
+from pathlib import Path
+from PIL import Image
+import pytest
+
+from vaultpilot.db import ArchiveDatabase
+from vaultpilot.immich import format_docker_volume_path, generate_immich_files
+from vaultpilot.media_ops import (
+    build_xmp_sidecar_xml,
+    infer_date_from_path,
+    run_stage0_audit,
+    run_stage1_dates,
+    run_stage2_dupes,
+    run_stage5_xmp_and_fts,
+)
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "expected"),
+    [
+        ("Pictures/2026-02-13 Wedding/img01.jpg", "2026-02-13"),
+        ("Home Video/1997/1997-06 (1).mp4", "1997-06-01"),
+        ("Home Video/2004/2004-07 Sam Singing.mp4", "2004-07-01"),
+        ("Pictures/1996/scan001.jpg", "1996-01-01"),
+        ("Pictures/Camera Roll/photo.jpg", ""),
+    ],
+)
+def test_infer_date_from_path(rel_path: str, expected: str) -> None:
+    assert infer_date_from_path(rel_path) == expected
+
+
+def test_stages_audit_dates_dupes_and_xmp(tmp_path: Path) -> None:
+    archive = tmp_path / "archive"
+    work = tmp_path / "work"
+    (archive / "2005").mkdir(parents=True)
+    img1 = archive / "2005" / "car_1.jpg"
+    img2 = archive / "2005" / "car_copy.jpg"
+    broken = archive / "2005" / "corrupt.jpg"
+
+    pic = Image.new("RGB", (64, 64), color=(180, 40, 40))
+    pic.save(img1, format="JPEG")
+    img2.write_bytes(img1.read_bytes())
+    broken.write_bytes(b"not-a-valid-jpeg")
+
+    db = ArchiveDatabase(work)
+    audit_res = run_stage0_audit(archive, db, work)
+    assert audit_res["total"] == 3
+    assert audit_res["corrupt"] == 1
+    assert (work / "manifest.sha256").is_file()
+    assert "corrupt.jpg" in (work / "corrupt_report.csv").read_text(encoding="utf-8")
+
+    date_res = run_stage1_dates(archive, db, write_exif=False)
+    assert date_res["dated"] == 2
+
+    dupe_res = run_stage2_dupes(archive, db, work)
+    assert dupe_res["duplicate_groups"] >= 1
+    assert "car_1.jpg" in (work / "duplicates_report.csv").read_text(encoding="utf-8")
+
+    db.set_people_json("2005/car_1.jpg", ["Alex"])
+    db.set_vlm_result(
+        "2005/car_1.jpg",
+        '{"summary":"Red car in 2005","detailed_description":"Red coupe parked outside.","tags":["car","coupe"],"ocr_text":["ABC123"],"event_type":"everyday"}',
+    )
+    xmp_res = run_stage5_xmp_and_fts(archive, db)
+    assert xmp_res["xmp_written"] >= 1
+    sidecar = Path(f"{img1}.xmp")
+    assert sidecar.is_file()
+    xml_body = sidecar.read_text(encoding="utf-8")
+    assert "<tiff:ImageDescription>" in xml_body
+    assert "People|Alex" in xml_body
+    assert len(db.search_fts("car 2005 Alex")) == 1
+
+
+def test_build_xmp_escapes_xml_specials() -> None:
+    xml_out = build_xmp_sidecar_xml("Tom & Jerry <1999>", ["a&b"], ["People|O'Connor"], "1999-05-01")
+    assert "&amp;" in xml_out
+    assert "&lt;1999&gt;" in xml_out
+
+
+def test_immich_compose_generation_mounts_readonly(tmp_path: Path) -> None:
+    immich_dir = tmp_path / "immich"
+    archive_dir = tmp_path / "Family"
+    archive_dir.mkdir()
+    res = generate_immich_files(immich_dir, archive_dir, use_nvidia=True)
+    compose = Path(res["compose_file"]).read_text(encoding="utf-8")
+    expected_mount = f'"{format_docker_volume_path(archive_dir)}:/mnt/family:ro"'
+    assert expected_mount in compose
+    assert "immich-machine-learning" in compose
+    assert "nvidia" in compose

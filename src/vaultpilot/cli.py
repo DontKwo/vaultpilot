@@ -1,0 +1,169 @@
+"""Unified CLI and desktop launcher entrypoint for VaultPilot."""
+import argparse
+import json
+from pathlib import Path
+import sys
+import time
+
+from vaultpilot.config import AppConfig, load_config, load_prompts, save_config, save_prompts
+from vaultpilot.db import ArchiveDatabase
+from vaultpilot.gui.server import capture_screenshot, launch_desktop_gui, run_self_test, start_local_server
+from vaultpilot.immich import generate_immich_files, start_immich_stack
+from vaultpilot.orchestrator import run_full_pipeline
+from vaultpilot.preflight import execute_install_step, inspect_tools
+from vaultpilot.supervisor import apply_control_action, get_sanitized_status
+
+
+def _cmd_setup(cfg: AppConfig, args: argparse.Namespace) -> int:
+    # Inspect environment tools and optionally install missing prerequisites.
+    report = inspect_tools(source_mode=cfg.source_mode, include_whisper=cfg.enable_whisper)
+    if args.install_missing:
+        results = []
+        for step in report["install_plan"]:
+            results.append(execute_install_step(step, confirmed=bool(args.yes_system)))
+        report["install_results"] = results
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def _cmd_run(cfg: AppConfig, args: argparse.Namespace) -> int:
+    # Execute CLI pipeline stages against configured or provided archive directory.
+    if args.archive:
+        cfg.archive_dir = args.archive
+    if args.source:
+        cfg.source_mode = args.source
+    if args.rclone_remote:
+        cfg.rclone_remote = args.rclone_remote
+    save_config(cfg, Path(args.config) if args.config else None)
+    stages = args.stages.split(",") if args.stages else None
+    result = run_full_pipeline(cfg, stages=stages, write_exif=bool(args.write_exif), on_event=print)
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+def _cmd_search(cfg: AppConfig, args: argparse.Namespace) -> int:
+    # Query SQLite FTS5 archive_index.db cleanly from CLI.
+    db = ArchiveDatabase(cfg.resolved_work_dir())
+    hits = db.search_fts(args.query, limit=args.limit)
+    print(json.dumps(hits, indent=2))
+    return 0
+
+
+def _cmd_immich(cfg: AppConfig, args: argparse.Namespace) -> int:
+    # Generate Immich docker-compose.yml (:ro) and optionally start containers.
+    archive = Path(args.archive or cfg.archive_dir)
+    if not str(archive):
+        print(json.dumps({"ok": False, "message": "Provide --archive or configure archive_dir first."}))
+        return 1
+    info = inspect_tools(source_mode=cfg.source_mode, include_whisper=False)
+    use_nvidia = "NVIDIA" in str(info.get("gpu_name", "")).upper()
+    files = generate_immich_files(cfg.resolved_immich_dir(), archive, use_nvidia=use_nvidia)
+    if args.action == "up":
+        stack = start_immich_stack(cfg.resolved_immich_dir())
+        print(json.dumps({"files": files, "stack": stack}, indent=2))
+        return 0 if stack.get("ok") else 1
+    print(json.dumps({"files": files}, indent=2))
+    return 0
+
+
+def _cmd_supervisor(cfg: AppConfig, args: argparse.Namespace) -> int:
+    # Sanitized cloud-AI supervisor subcommand enforcing strict privacy redaction.
+    if args.sup_cmd == "status":
+        print(json.dumps(get_sanitized_status(cfg), indent=2))
+        return 0
+    if args.sup_cmd == "prompts":
+        if args.set_system is not None or args.set_user is not None:
+            current = load_prompts(cfg)
+            sys_p = args.set_system if args.set_system is not None else current["system_prompt"]
+            usr_p = args.set_user if args.set_user is not None else current["user_prompt"]
+            path = save_prompts(cfg, system_prompt=sys_p, user_prompt=usr_p, version=str(args.version))
+            print(json.dumps({"updated": True, "prompts_file": str(path)}, indent=2))
+            return 0
+        print(json.dumps(load_prompts(cfg), indent=2))
+        return 0
+    if args.sup_cmd == "control":
+        state = apply_control_action(cfg, args.action)
+        print(json.dumps(state, indent=2))
+        return 0
+    return 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    # Build CLI argument parser supporting GUI, headless, and supervisor workflows.
+    parser = argparse.ArgumentParser(prog="vaultpilot", description="VaultPilot local media archive AI orchestrator")
+    parser.add_argument("--config", type=str, default=None, help="Path to config.yaml override")
+    parser.add_argument("--self-test", action="store_true", help="Run GUI/API self-test and exit")
+    parser.add_argument("--screenshot", type=str, default=None, help="Capture GUI screenshot to PNG path")
+    parser.add_argument("--headless", action="store_true", help="Serve web dashboard on localhost without PyWebView")
+
+    sub = parser.add_subparsers(dest="command")
+
+    p_setup = sub.add_parser("setup", help="Inspect tools and install missing prerequisites")
+    p_setup.add_argument("--install-missing", action="store_true")
+    p_setup.add_argument("--yes-system", action="store_true")
+
+    p_run = sub.add_parser("run", help="Run full or partial enrichment pipeline")
+    p_run.add_argument("--archive", type=str, default="")
+    p_run.add_argument("--source", choices=["local", "rclone"], default="")
+    p_run.add_argument("--rclone-remote", type=str, default="")
+    p_run.add_argument("--stages", type=str, default="")
+    p_run.add_argument("--write-exif", action="store_true")
+
+    p_search = sub.add_parser("search", help="Search local archive FTS5 index")
+    p_search.add_argument("query", type=str)
+    p_search.add_argument("--limit", type=int, default=30)
+
+    p_immich = sub.add_parser("immich", help="Generate or start Immich Docker stack")
+    p_immich.add_argument("action", choices=["generate", "up"])
+    p_immich.add_argument("--archive", type=str, default="")
+
+    p_sup = sub.add_parser("supervisor", help="Sanitized telemetry and prompt control for Cloud AI")
+    sup_sub = p_sup.add_subparsers(dest="sup_cmd", required=True)
+    sup_sub.add_parser("status", help="Show sanitized counts, VRAM, stage, and error histogram")
+    p_sp = sup_sub.add_parser("prompts", help="Show or update local VLM prompts")
+    p_sp.add_argument("--show", action="store_true")
+    p_sp.add_argument("--set-system", type=str, default=None)
+    p_sp.add_argument("--set-user", type=str, default=None)
+    p_sp.add_argument("--version", type=str, default="2")
+    p_sc = sup_sub.add_parser("control", help="Pause, resume, or stop active run")
+    p_sc.add_argument("--action", choices=["pause", "resume", "stop", "reset_idle"], required=True)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    # Dispatch GUI, headless web dashboard, self-test, or CLI subcommand.
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    cfg_path = Path(args.config) if args.config else None
+
+    if args.self_test:
+        return run_self_test(config_path=cfg_path)
+    if args.screenshot:
+        return capture_screenshot(Path(args.screenshot), config_path=cfg_path)
+    if args.headless:
+        _, url, _ = start_local_server(config_path=cfg_path)
+        print(f"VaultPilot web dashboard serving at {url}")
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            return 0
+
+    cfg = load_config(cfg_path)
+    if args.command == "setup":
+        return _cmd_setup(cfg, args)
+    if args.command == "run":
+        return _cmd_run(cfg, args)
+    if args.command == "search":
+        return _cmd_search(cfg, args)
+    if args.command == "immich":
+        return _cmd_immich(cfg, args)
+    if args.command == "supervisor":
+        return _cmd_supervisor(cfg, args)
+
+    return launch_desktop_gui(config_path=cfg_path)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

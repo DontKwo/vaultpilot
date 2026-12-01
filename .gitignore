@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Build & Release
+build/
+dist/
+release-assets/
+*.spec
+
+# Runtime local archive databases & secrets
+pipeline.db
+archive_index.db
+manifest.sha256
+duplicates_report.csv
+corrupt_report.csv
+*.tmp
+*.log
+.env
+secrets.json
+selftest_result.json
+
+# Linter artifacts
+.lint_cache.json
+lint_report*.txt
+.toolchain/

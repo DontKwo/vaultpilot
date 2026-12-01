@@ -1,0 +1,202 @@
+{
+  "run_id": "playwright_e2e_vaultpilot",
+  "framework": "web",
+  "interactions": [
+    {
+      "control_id": "setup.source_mode",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 1
+    },
+    {
+      "control_id": "setup.rclone_remote",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 2
+    },
+    {
+      "control_id": "setup.archive_dir",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 3
+    },
+    {
+      "control_id": "setup.work_dir",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 4
+    },
+    {
+      "control_id": "setup.vlm_model",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 5
+    },
+    {
+      "control_id": "setup.whisper_model",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 6
+    },
+    {
+      "control_id": "setup.enable_whisper",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 7
+    },
+    {
+      "control_id": "setup.enable_lossless",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 8
+    },
+    {
+      "control_id": "setup.save_config",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 9
+    },
+    {
+      "control_id": "setup.refresh_preflight",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 10
+    },
+    {
+      "control_id": "tabs.pipeline",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 11
+    },
+    {
+      "control_id": "pipeline.pause",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 12
+    },
+    {
+      "control_id": "pipeline.resume",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 13
+    },
+    {
+      "control_id": "pipeline.stop",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 14
+    },
+    {
+      "control_id": "pipeline.run_all",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 15
+    },
+    {
+      "control_id": "tabs.immich",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 16
+    },
+    {
+      "control_id": "immich.compose_dir",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 17
+    },
+    {
+      "control_id": "immich.generate_compose",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 18
+    },
+    {
+      "control_id": "immich.start_stack",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 19
+    },
+    {
+      "control_id": "tabs.search",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 20
+    },
+    {
+      "control_id": "search.query_input",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 21
+    },
+    {
+      "control_id": "search.submit_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 22
+    },
+    {
+      "control_id": "tabs.supervisor",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 23
+    },
+    {
+      "control_id": "supervisor.prompt_system",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 24
+    },
+    {
+      "control_id": "supervisor.prompt_user",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 25
+    },
+    {
+      "control_id": "supervisor.save_prompts",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 26
+    },
+    {
+      "control_id": "tabs.setup",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "sequence_number": 27
+    }
+  ],
+  "cases": [
+    {
+      "name": "all_tabs_controls_and_mobile",
+      "status": "passed"
+    }
+  ],
+  "layout_findings": []
+}
