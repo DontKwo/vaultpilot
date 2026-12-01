@@ -13,19 +13,20 @@
         <img src="logo.png" alt="VaultPilot logo" class="brand-logo" />
         <div>
           <h1>VaultPilot</h1>
-          <p class="subtitle">Local Archive Orchestrator · Immich + Ollama + Whisper</p>
+          <p class="subtitle">Local Archive Orchestrator · Immich + Tailscale + Ollama + Whisper</p>
         </div>
       </div>
       <div class="topbar-badges">
         <span id="badge-gpu" class="pill pill-neutral">GPU: Checking...</span>
-        <span id="badge-privacy" class="pill pill-safe">Airgap: Active</span>
+        <span id="badge-ollama" class="pill pill-neutral">Ollama: Checking...</span>
+        <span id="badge-privacy" class="pill pill-safe">Runtime: 100% Offline</span>
       </div>
     </header>
 
     <nav class="tab-bar" role="tablist" aria-label="VaultPilot sections">
-      <button type="button" id="tabs.setup" class="tab-btn active" role="tab" aria-selected="true" data-tab="setup" data-testid="tabs.setup">1. Setup &amp; Tools</button>
+      <button type="button" id="tabs.setup" class="tab-btn active" role="tab" aria-selected="true" data-tab="setup" data-testid="tabs.setup">1. Setup &amp; Models</button>
       <button type="button" id="tabs.pipeline" class="tab-btn" role="tab" aria-selected="false" data-tab="pipeline" data-testid="tabs.pipeline">2. Pipeline</button>
-      <button type="button" id="tabs.immich" class="tab-btn" role="tab" aria-selected="false" data-tab="immich" data-testid="tabs.immich">3. Immich &amp; Backup</button>
+      <button type="button" id="tabs.immich" class="tab-btn" role="tab" aria-selected="false" data-tab="immich" data-testid="tabs.immich">3. Server &amp; Drives</button>
       <button type="button" id="tabs.search" class="tab-btn" role="tab" aria-selected="false" data-tab="search" data-testid="tabs.search">4. Search</button>
       <button type="button" id="tabs.supervisor" class="tab-btn" role="tab" aria-selected="false" data-tab="supervisor" data-testid="tabs.supervisor">5. Cloud AI Bridge</button>
     </nav>
@@ -37,7 +38,7 @@
         <div class="grid-2">
           <div class="card">
             <h2>Source &amp; Local Paths</h2>
-            <p class="hint">Use an existing local drive/folder or stream from rclone without caching on your OS drive.</p>
+            <p class="hint">Use an existing local drive/folder or stream via rclone without caching on your OS drive.</p>
 
             <label class="field-label" for="setup.source_mode">Source Mode</label>
             <select id="setup.source_mode" class="input" data-testid="setup.source_mode" aria-label="Source Mode">
@@ -51,10 +52,16 @@
             </div>
 
             <label class="field-label" for="setup.archive_dir">Archive Folder (Target / Source)</label>
-            <input id="setup.archive_dir" class="input" type="text" placeholder="media-archive" data-testid="setup.archive_dir" aria-label="Archive Folder" />
+            <div class="input-row">
+              <input id="setup.archive_dir" class="input" type="text" placeholder="media-archive" data-testid="setup.archive_dir" aria-label="Archive Folder" />
+              <button type="button" id="setup.browse_archive" class="btn btn-secondary btn-compact" data-testid="setup.browse_archive">Browse...</button>
+            </div>
 
             <label class="field-label" for="setup.work_dir">SSD Index &amp; Cache Folder</label>
-            <input id="setup.work_dir" class="input" type="text" placeholder=".vaultpilot/work" data-testid="setup.work_dir" aria-label="SSD Index Folder" />
+            <div class="input-row">
+              <input id="setup.work_dir" class="input" type="text" placeholder=".vaultpilot/work" data-testid="setup.work_dir" aria-label="SSD Index Folder" />
+              <button type="button" id="setup.browse_work" class="btn btn-secondary btn-compact" data-testid="setup.browse_work">Browse...</button>
+            </div>
 
             <div class="grid-2-tight">
               <div>
@@ -79,9 +86,16 @@
           </div>
 
           <div class="card">
-            <h2>Preflight &amp; Auto-Installer</h2>
+            <h2>One-Click Auto-Installer &amp; Model Pull</h2>
             <p id="tier-recommendation" class="hint">Checking hardware VRAM recommendation...</p>
             <div id="tools-list" class="tools-list"></div>
+            <div class="check-row">
+              <label><input id="setup.confirm_system" type="checkbox" data-testid="setup.confirm_system" aria-label="Allow system-level installs such as Docker and Tailscale" /> Allow system-level installs (Docker / Tailscale)</label>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="setup.auto_setup" class="btn btn-primary" data-testid="setup.auto_setup">Auto-Setup Tools &amp; Pull AI Models</button>
+            </div>
+            <pre id="setup-logs" class="log-box">Ready for automatic setup.</pre>
           </div>
         </div>
       </section>
@@ -91,7 +105,7 @@
           <div class="panel-header">
             <div>
               <h2>Sequential AI Enrichment Pipeline</h2>
-              <p class="hint">Runs Whisper before Ollama VLM so 8 GB GPUs never exceed VRAM. Original pixels remain untouched.</p>
+              <p class="hint">Runs Whisper before Ollama VLM so 8 GB GPUs stay inside VRAM. Auto-starts Ollama and pulls missing models.</p>
             </div>
             <div class="btn-row">
               <button type="button" id="pipeline.run_all" class="btn btn-primary" data-testid="pipeline.run_all">Run Full Pipeline</button>
@@ -118,25 +132,89 @@
       <section id="tab-immich" class="panel" role="tabpanel">
         <div class="grid-2">
           <div class="card">
-            <h2>Immich Photo Browser (:ro Mount)</h2>
-            <p class="hint">Mounts your archive read-only in Docker on localhost:2283 for Google Photos style browsing and InsightFace naming.</p>
-            <label class="field-label" for="immich.compose_dir">Immich Compose Directory (Fast SSD)</label>
-            <input id="immich.compose_dir" class="input" type="text" placeholder=".vaultpilot/immich" data-testid="immich.compose_dir" aria-label="Immich Compose Directory" />
+            <h2>Immich Server &amp; Cloud Access</h2>
+            <p class="hint">Mounts your archive read-only (:ro) in Docker and optionally publishes private HTTPS over Tailscale.</p>
+            <label class="field-label" for="immich.compose_dir">Immich Compose Directory (Internal SSD)</label>
+            <div class="input-row">
+              <input id="immich.compose_dir" class="input" type="text" placeholder=".vaultpilot/immich" data-testid="immich.compose_dir" aria-label="Immich Compose Directory" />
+              <button type="button" id="immich.browse_compose" class="btn btn-secondary btn-compact" data-testid="immich.browse_compose">Browse...</button>
+            </div>
+
+            <label class="field-label" for="immich.access_mode">Server Access Preset</label>
+            <select id="immich.access_mode" class="input" data-testid="immich.access_mode" aria-label="Server Access Preset">
+              <option value="tailscale">Private Tailnet HTTPS (Tailscale - Recommended)</option>
+              <option value="local">Local Computer Only (127.0.0.1:2283)</option>
+              <option value="cloudflare">Cloudflare Zero-Port Tunnel</option>
+              <option value="caddy">Cloud VPS / Domain HTTPS (Caddy)</option>
+            </select>
+
+            <div id="immich-domain-wrap" class="hidden">
+              <label class="field-label" for="immich.domain">Custom Domain (for Caddy HTTPS)</label>
+              <input id="immich.domain" class="input" type="text" placeholder="photos.example.com" data-testid="immich.domain" aria-label="Custom Domain" />
+            </div>
+
             <div class="btn-row">
-              <button type="button" id="immich.generate_compose" class="btn btn-secondary" data-testid="immich.generate_compose">Generate docker-compose.yml</button>
-              <button type="button" id="immich.start_stack" class="btn btn-primary" data-testid="immich.start_stack">Generate &amp; Start Immich</button>
+              <button type="button" id="immich.generate_compose" class="btn btn-secondary" data-testid="immich.generate_compose">Generate Compose</button>
+              <button type="button" id="immich.start_stack" class="btn btn-primary" data-testid="immich.start_stack">Start Immich Server</button>
+              <button type="button" id="immich.tailscale_serve" class="btn btn-secondary" data-testid="immich.tailscale_serve">Publish on Tailscale</button>
             </div>
             <pre id="immich-output" class="log-box">No compose action run yet.</pre>
           </div>
 
           <div class="card">
-            <h2>Multi-Drive Replication Checklist</h2>
-            <p class="hint">After XMP sidecars and SHA-256 manifest finish, mirror the entire archive folder to backup drives:</p>
-            <pre class="log-box">Windows:
-robocopy "primary-drive" "backup-drive" /E /COPY:DAT /DCOPY:DAT /MT:8
+            <h2>Drive Formatting &amp; Multi-Drive Backup</h2>
+            <p class="hint">Check filesystem limits (FAT32 4 GB cap, keep Postgres off exFAT), mirror backups, or preview drive formatting.</p>
+            <div class="btn-row">
+              <button type="button" id="storage.refresh_drives" class="btn btn-secondary" data-testid="storage.refresh_drives">Inspect Drives</button>
+            </div>
+            <div id="storage-warnings" class="warn-box hidden"></div>
+            <pre id="storage-drives" class="log-box">Click Inspect Drives to check connected volumes.</pre>
 
-macOS / Linux:
-rsync -avh --progress "primary-drive/" "backup-drive/"</pre>
+            <hr class="divider-line" />
+            <label class="field-label" for="storage.backup_dir">Backup Drive Folder</label>
+            <div class="input-row">
+              <input id="storage.backup_dir" class="input" type="text" placeholder="backup-archive" data-testid="storage.backup_dir" aria-label="Backup Drive Folder" />
+              <button type="button" id="storage.browse_backup" class="btn btn-secondary btn-compact" data-testid="storage.browse_backup">Browse...</button>
+            </div>
+            <div class="check-row">
+              <label><input id="storage.verify_mirror" type="checkbox" data-testid="storage.verify_mirror" aria-label="Verify SHA-256 hashes after mirror" /> Verify SHA-256 checksums after copy</label>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="storage.mirror_btn" class="btn btn-primary" data-testid="storage.mirror_btn">Mirror Archive to Backup</button>
+            </div>
+
+            <hr class="divider-line" />
+            <div class="grid-2-tight">
+              <div>
+                <label class="field-label" for="storage.format_drive">Format Target Drive</label>
+                <input id="storage.format_drive" class="input" type="text" placeholder="E:" data-testid="storage.format_drive" aria-label="Format Target Drive" />
+              </div>
+              <div>
+                <label class="field-label" for="storage.format_fs">Filesystem</label>
+                <select id="storage.format_fs" class="input" data-testid="storage.format_fs" aria-label="Format Filesystem">
+                  <option value="exfat">exFAT (Windows + Mac portable)</option>
+                  <option value="ntfs">NTFS (Windows best)</option>
+                  <option value="ext4">ext4 (Linux server)</option>
+                  <option value="apfs">APFS (macOS best)</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid-2-tight">
+              <div>
+                <label class="field-label" for="storage.format_label">Volume Label</label>
+                <input id="storage.format_label" class="input" type="text" value="VaultArchive" data-testid="storage.format_label" aria-label="Volume Label" />
+              </div>
+              <div>
+                <label class="field-label" for="storage.format_token">Confirm Token (leave blank to preview)</label>
+                <input id="storage.format_token" class="input" type="text" placeholder="FORMAT E:" data-testid="storage.format_token" aria-label="Format Confirm Token" />
+              </div>
+            </div>
+            <div class="check-row">
+              <label><input id="storage.format_confirm" type="checkbox" data-testid="storage.format_confirm" aria-label="Confirm permanent volume erase" /> Confirm permanent erase of non-OS drive</label>
+            </div>
+            <div class="btn-row">
+              <button type="button" id="storage.format_btn" class="btn btn-danger" data-testid="storage.format_btn">Preview / Format Drive</button>
+            </div>
           </div>
         </div>
       </section>
@@ -166,7 +244,9 @@ rsync -avh --progress "primary-drive/" "backup-drive/"</pre>
             <textarea id="supervisor.prompt_user" class="input textarea" rows="8" data-testid="supervisor.prompt_user" aria-label="User Prompt Template"></textarea>
             <div class="btn-row">
               <button type="button" id="supervisor.save_prompts" class="btn btn-primary" data-testid="supervisor.save_prompts">Save Prompts</button>
+              <button type="button" id="supervisor.toggle_bridge" class="btn btn-secondary" data-testid="supervisor.toggle_bridge">Start Airgap HTTP Bridge</button>
             </div>
+            <pre id="supervisor-bridge-info" class="log-box">Bridge stopped. Routes allowed: GET /health, GET /status, GET|POST /prompts, POST /control.</pre>
           </div>
 
           <div class="card">

@@ -1,11 +1,14 @@
-"""Sanitized supervisor interface isolating cloud AI agents from user media content."""
+"""Sanitized supervisor interface and HTTP bridge isolating cloud AI agents from user media."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import logging
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 from typing import Any
 
-from vaultpilot.config import AppConfig, load_prompts, save_prompts
+from vaultpilot.config import AppConfig, load_config, load_prompts, save_prompts
 from vaultpilot.db import ArchiveDatabase
 
 _LOGGER = logging.getLogger(__name__)
@@ -79,3 +82,60 @@ def apply_control_action(cfg: AppConfig, action: str) -> dict[str, Any]:
     elif action == "reset_idle":
         db.reset_control_idle()
     return db.get_control()
+
+
+def start_supervisor_bridge(
+    config_path: Path | None = None,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+) -> tuple[ThreadingHTTPServer, str]:
+    # Start a restricted HTTP bridge exposing only sanitized counts, prompts, and control flags.
+    class _BridgeHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+            body = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError) as exc:
+                _LOGGER.debug("Supervisor bridge client closed early: %s", exc)
+
+        def do_GET(self) -> None:  # noqa: N802
+            cfg = load_config(config_path)
+            route = self.path.split("?", 1)[0]
+            if route == "/health":
+                self._send_json(200, {"ok": True, "privacy_boundary": "sanitized_telemetry_only"})
+            elif route == "/status":
+                self._send_json(200, get_sanitized_status(cfg))
+            elif route == "/prompts":
+                self._send_json(200, load_prompts(cfg))
+            else:
+                self._send_json(403, {"ok": False, "error": "airgap_route_blocked"})
+
+        def do_POST(self) -> None:  # noqa: N802
+            cfg = load_config(config_path)
+            route = self.path.split("?", 1)[0]
+            length = int(self.headers.get("Content-Length", "0") or 0)
+            raw = self.rfile.read(length) if length > 0 else b"{}"
+            data = json.loads(raw.decode("utf-8"))
+            if route == "/prompts":
+                cur = load_prompts(cfg)
+                sys_p = str(data.get("system_prompt", cur["system_prompt"]))
+                usr_p = str(data.get("user_prompt", cur["user_prompt"]))
+                ver = str(data.get("version", cur["version"]))
+                self._send_json(200, apply_prompt_update(cfg, sys_p, usr_p, ver))
+            elif route == "/control":
+                action = str(data.get("action", ""))
+                self._send_json(200, {"ok": True, "control": apply_control_action(cfg, action)})
+            else:
+                self._send_json(403, {"ok": False, "error": "airgap_route_blocked"})
+
+    server = ThreadingHTTPServer((host, port), _BridgeHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    actual_port = server.server_address[1]
+    return server, f"http://{host}:{actual_port}"

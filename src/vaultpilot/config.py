@@ -42,6 +42,9 @@ class AppConfig:
     work_dir: str = ""
     immich_dir: str = ""
     immich_pg_dsn: str = ""
+    immich_access_mode: str = "tailscale"
+    immich_domain: str = ""
+    backup_dir: str = ""
     ollama_url: str = "http://localhost:11434"
     vlm_model: str = "qwen3-vl:4b"
     vlm_max_dim: int = 896

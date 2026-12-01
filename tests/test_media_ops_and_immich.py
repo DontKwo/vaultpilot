@@ -13,6 +13,7 @@ from vaultpilot.media_ops import (
     run_stage2_dupes,
     run_stage5_xmp_and_fts,
 )
+from vaultpilot.storage import build_format_plan, evaluate_drive_health, execute_format_volume, is_system_target, mirror_archive_backup
 
 
 @pytest.mark.parametrize(
@@ -87,3 +88,34 @@ def test_immich_compose_generation_mounts_readonly(tmp_path: Path) -> None:
     assert expected_mount in compose
     assert "immich-machine-learning" in compose
     assert "nvidia" in compose
+
+    caddy_res = generate_immich_files(immich_dir, archive_dir, use_nvidia=False, access_mode="caddy", domain="photos.example.com")
+    assert caddy_res["access_mode"] == "caddy"
+    assert "immich_caddy" in Path(caddy_res["compose_file"]).read_text(encoding="utf-8")
+    assert "photos.example.com" in (immich_dir / "Caddyfile").read_text(encoding="utf-8")
+
+    cf_res = generate_immich_files(immich_dir, archive_dir, use_nvidia=False, access_mode="cloudflare")
+    assert "immich_cloudflared" in Path(cf_res["compose_file"]).read_text(encoding="utf-8")
+
+
+def test_storage_format_guard_and_verified_mirror(tmp_path: Path) -> None:
+    assert is_system_target("/") or is_system_target("C:")
+    blocked = execute_format_volume("Z:", "exfat", "VaultArchive", confirm_token="WRONG", confirmed=True)
+    assert blocked["ok"] is False
+
+    preview = build_format_plan("Z:", filesystem="exfat", label="FamilyDrive")
+    if preview["ok"]:
+        assert preview["confirm_token"] == "FORMAT Z:"
+
+    src = tmp_path / "primary"
+    dst = tmp_path / "backup"
+    src.mkdir()
+    sample = src / "clip_01.txt"
+    sample.write_text("family archive sample", encoding="utf-8")
+
+    mirror_res = mirror_archive_backup(src, dst, verify_hashes=True)
+    assert mirror_res["ok"] is True
+    assert mirror_res["verified"] == 1
+    assert (dst / "clip_01.txt").read_text(encoding="utf-8") == "family archive sample"
+    health = evaluate_drive_health(str(src))
+    assert "volumes" in health

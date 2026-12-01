@@ -2,14 +2,16 @@
 
 VaultPilot orchestrates a local media archive workflow without uploading photos, videos, or audio transcripts to cloud AI servers.
 
-## 1. Choose Source Mode
+## 1. One-Click Auto-Setup & Source Mode
 - **Local Folder / External Drive**: Point directly to an existing photo/video directory (skips `rclone` completely).
 - **Cloud Pull via rclone**: Stream a configured remote (for example `remote:photos`) directly onto your destination drive without caching on your OS drive.
+- **Auto-Setup Tools & Pull AI Models**: Installs missing tools (`FFmpeg`, `ExifTool`, `Ollama`, optional `Docker`/`Tailscale`), starts `ollama serve`, pulls `qwen3-vl:4b`, and pre-caches `faster-whisper` weights cleanly in one step.
 
-## 2. Launch Immich & Name Family Faces
-1. Open **3. Immich & Backup** and click **Generate & Start Immich** (requires Docker). Your archive mounts read-only (`:ro`) into Immich at `http://localhost:2283`.
-2. In Immich, add `/mnt/family` under **Administration -> External Libraries** and scan.
-3. Under **Explore -> People**, name recurring family face clusters so local AI captions use real names.
+## 2. Server Presets, Tailscale & Drives
+1. Open **3. Server & Drives** and pick **Private Tailnet HTTPS (Tailscale)** (recommended), **Local Only**, **Cloudflare Zero-Port Tunnel**, or **Cloud VPS / Domain HTTPS (Caddy)**.
+2. Click **Start Immich Server** (`docker compose up -d` mounting your archive `:ro` read-only) and optionally **Publish on Tailscale** (`tailscale serve --bg http://127.0.0.1:2283`) for instant encrypted remote phone/laptop access without opening router ports.
+3. Click **Inspect Drives** to verify free space and filesystem health (warns on FAT32 4 GB limit and keeps Immich Postgres off exFAT), or preview/run guarded formatting and verified multi-drive SHA-256 backup mirroring.
+4. In Immich, add `/mnt/family` under **Administration -> External Libraries**, scan, and name recurring faces under **Explore -> People** so local AI captions include real names.
 
 ## 3. Run Sequential Local AI Enrichment
 Open **2. Pipeline** and click **Run Full Pipeline**:

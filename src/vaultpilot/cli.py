@@ -8,15 +8,26 @@ import time
 from vaultpilot.config import AppConfig, load_config, load_prompts, save_config, save_prompts
 from vaultpilot.db import ArchiveDatabase
 from vaultpilot.gui.server import capture_screenshot, launch_desktop_gui, run_self_test, start_local_server
-from vaultpilot.immich import generate_immich_files, start_immich_stack
+from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, start_immich_stack
 from vaultpilot.orchestrator import run_full_pipeline
-from vaultpilot.preflight import execute_install_step, inspect_tools
-from vaultpilot.supervisor import apply_control_action, get_sanitized_status
+from vaultpilot.preflight import execute_install_step, inspect_tools, run_auto_setup
+from vaultpilot.storage import build_format_plan, evaluate_drive_health, execute_format_volume, mirror_archive_backup
+from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge
 
 
 def _cmd_setup(cfg: AppConfig, args: argparse.Namespace) -> int:
-    # Inspect environment tools and optionally install missing prerequisites.
-    report = inspect_tools(source_mode=cfg.source_mode, include_whisper=cfg.enable_whisper)
+    # Inspect environment, optionally install missing prerequisites, and pull models.
+    if args.auto:
+        result = run_auto_setup(cfg, confirmed_system=bool(args.yes_system), on_progress=print)
+        print(json.dumps(result, indent=2))
+        return 0 if result.get("ok") else 1
+    report = inspect_tools(
+        source_mode=cfg.source_mode,
+        include_whisper=cfg.enable_whisper,
+        include_tailscale=cfg.immich_access_mode == "tailscale",
+        ollama_url=cfg.ollama_url,
+        target_vlm=cfg.vlm_model,
+    )
     if args.install_missing:
         results = []
         for step in report["install_plan"]:
@@ -50,14 +61,20 @@ def _cmd_search(cfg: AppConfig, args: argparse.Namespace) -> int:
 
 
 def _cmd_immich(cfg: AppConfig, args: argparse.Namespace) -> int:
-    # Generate Immich docker-compose.yml (:ro) and optionally start containers.
+    # Generate Immich compose, start containers, or publish over private Tailnet HTTPS.
+    if args.action == "tailscale-up":
+        ts = enable_tailscale_serve(2283)
+        print(json.dumps({"tailscale": ts, "status": get_tailscale_status()}, indent=2))
+        return 0 if ts.get("ok") else 1
     archive = Path(args.archive or cfg.archive_dir)
     if not str(archive):
         print(json.dumps({"ok": False, "message": "Provide --archive or configure archive_dir first."}))
         return 1
+    mode = args.mode or cfg.immich_access_mode
+    domain = args.domain or cfg.immich_domain
     info = inspect_tools(source_mode=cfg.source_mode, include_whisper=False)
     use_nvidia = "NVIDIA" in str(info.get("gpu_name", "")).upper()
-    files = generate_immich_files(cfg.resolved_immich_dir(), archive, use_nvidia=use_nvidia)
+    files = generate_immich_files(cfg.resolved_immich_dir(), archive, use_nvidia=use_nvidia, access_mode=mode, domain=domain)
     if args.action == "up":
         stack = start_immich_stack(cfg.resolved_immich_dir())
         print(json.dumps({"files": files, "stack": stack}, indent=2))
@@ -66,8 +83,30 @@ def _cmd_immich(cfg: AppConfig, args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_supervisor(cfg: AppConfig, args: argparse.Namespace) -> int:
-    # Sanitized cloud-AI supervisor subcommand enforcing strict privacy redaction.
+def _cmd_storage(cfg: AppConfig, args: argparse.Namespace) -> int:
+    # Inspect drive filesystems, build/execute guarded format, or mirror backup copies.
+    if args.st_cmd == "drives":
+        target = args.path or cfg.archive_dir or "."
+        print(json.dumps(evaluate_drive_health(target), indent=2))
+        return 0
+    if args.st_cmd == "format":
+        if not args.execute:
+            print(json.dumps(build_format_plan(args.drive, filesystem=args.fs, label=args.label), indent=2))
+            return 0
+        res = execute_format_volume(args.drive, args.fs, args.label, args.confirm_token, confirmed=True)
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    if args.st_cmd == "mirror":
+        src = Path(args.source or cfg.archive_dir)
+        dst = Path(args.dest or cfg.backup_dir)
+        res = mirror_archive_backup(src, dst, verify_hashes=bool(args.verify))
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    return 1
+
+
+def _cmd_supervisor(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    # Sanitized cloud-AI supervisor subcommand and isolated HTTP bridge.
     if args.sup_cmd == "status":
         print(json.dumps(get_sanitized_status(cfg), indent=2))
         return 0
@@ -85,11 +124,20 @@ def _cmd_supervisor(cfg: AppConfig, args: argparse.Namespace) -> int:
         state = apply_control_action(cfg, args.action)
         print(json.dumps(state, indent=2))
         return 0
+    if args.sup_cmd == "serve":
+        srv, url = start_supervisor_bridge(config_path=cfg_path, host=args.host, port=args.port)
+        print(f"VaultPilot sanitized supervisor bridge serving at {url}")
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            srv.shutdown()
+        return 0
     return 1
 
 
 def build_parser() -> argparse.ArgumentParser:
-    # Build CLI argument parser supporting GUI, headless, and supervisor workflows.
+    # Build CLI argument parser supporting GUI, setup, storage, Immich, and supervisor bridge.
     parser = argparse.ArgumentParser(prog="vaultpilot", description="VaultPilot local media archive AI orchestrator")
     parser.add_argument("--config", type=str, default=None, help="Path to config.yaml override")
     parser.add_argument("--self-test", action="store_true", help="Run GUI/API self-test and exit")
@@ -98,8 +146,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command")
 
-    p_setup = sub.add_parser("setup", help="Inspect tools and install missing prerequisites")
+    p_setup = sub.add_parser("setup", help="Inspect tools, install prerequisites, and pull models")
     p_setup.add_argument("--install-missing", action="store_true")
+    p_setup.add_argument("--auto", action="store_true", help="Install all missing prerequisites and pull AI models")
     p_setup.add_argument("--yes-system", action="store_true")
 
     p_run = sub.add_parser("run", help="Run full or partial enrichment pipeline")
@@ -113,11 +162,28 @@ def build_parser() -> argparse.ArgumentParser:
     p_search.add_argument("query", type=str)
     p_search.add_argument("--limit", type=int, default=30)
 
-    p_immich = sub.add_parser("immich", help="Generate or start Immich Docker stack")
-    p_immich.add_argument("action", choices=["generate", "up"])
+    p_immich = sub.add_parser("immich", help="Generate compose, start Immich, or publish via Tailscale")
+    p_immich.add_argument("action", choices=["generate", "up", "tailscale-up"])
     p_immich.add_argument("--archive", type=str, default="")
+    p_immich.add_argument("--mode", choices=["tailscale", "local", "cloudflare", "caddy"], default="")
+    p_immich.add_argument("--domain", type=str, default="")
 
-    p_sup = sub.add_parser("supervisor", help="Sanitized telemetry and prompt control for Cloud AI")
+    p_store = sub.add_parser("storage", help="Drive filesystem inspection, formatting, and backup sync")
+    st_sub = p_store.add_subparsers(dest="st_cmd", required=True)
+    st_dr = st_sub.add_parser("drives", help="List volumes and evaluate target drive health")
+    st_dr.add_argument("--path", type=str, default="")
+    st_fmt = st_sub.add_parser("format", help="Preview or run guarded drive format")
+    st_fmt.add_argument("--drive", required=True, type=str)
+    st_fmt.add_argument("--fs", choices=["exfat", "ntfs", "ext4", "apfs"], default="exfat")
+    st_fmt.add_argument("--label", default="VaultArchive", type=str)
+    st_fmt.add_argument("--confirm-token", default="", type=str)
+    st_fmt.add_argument("--execute", action="store_true")
+    st_mir = st_sub.add_parser("mirror", help="Mirror primary archive to backup drive")
+    st_mir.add_argument("--source", default="", type=str)
+    st_mir.add_argument("--dest", default="", type=str)
+    st_mir.add_argument("--verify", action="store_true")
+
+    p_sup = sub.add_parser("supervisor", help="Sanitized telemetry, prompts, and airgap HTTP bridge")
     sup_sub = p_sup.add_subparsers(dest="sup_cmd", required=True)
     sup_sub.add_parser("status", help="Show sanitized counts, VRAM, stage, and error histogram")
     p_sp = sup_sub.add_parser("prompts", help="Show or update local VLM prompts")
@@ -127,6 +193,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_sp.add_argument("--version", type=str, default="2")
     p_sc = sup_sub.add_parser("control", help="Pause, resume, or stop active run")
     p_sc.add_argument("--action", choices=["pause", "resume", "stop", "reset_idle"], required=True)
+    p_ss = sup_sub.add_parser("serve", help="Run sanitized HTTP airgap bridge server")
+    p_ss.add_argument("--host", type=str, default="127.0.0.1")
+    p_ss.add_argument("--port", type=int, default=8765)
 
     return parser
 
@@ -150,6 +219,9 @@ def main(argv: list[str] | None = None) -> int:
         except KeyboardInterrupt:
             return 0
 
+    if not args.command:
+        return launch_desktop_gui(config_path=cfg_path)
+
     cfg = load_config(cfg_path)
     if args.command == "setup":
         return _cmd_setup(cfg, args)
@@ -159,10 +231,11 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_search(cfg, args)
     if args.command == "immich":
         return _cmd_immich(cfg, args)
+    if args.command == "storage":
+        return _cmd_storage(cfg, args)
     if args.command == "supervisor":
-        return _cmd_supervisor(cfg, args)
-
-    return launch_desktop_gui(config_path=cfg_path)
+        return _cmd_supervisor(cfg, args, cfg_path)
+    return 1
 
 
 if __name__ == "__main__":

@@ -1,15 +1,17 @@
-"""Tests for preflight recommendations, Ollama VLM pipeline mocking, and privacy redaction."""
+"""Tests for preflight recommendations, Ollama auto-pull, HTTP airgap bridge, and redaction."""
 import json
 from pathlib import Path
 from unittest.mock import patch
+import urllib.error
+import urllib.request
 from PIL import Image
 
-from vaultpilot.ai_ops import run_stage4_vlm
+from vaultpilot.ai_ops import ensure_ollama_model, run_stage4_vlm
 from vaultpilot.config import AppConfig, save_config
 from vaultpilot.db import ArchiveDatabase
 from vaultpilot.media_ops import run_stage0_audit, run_stage1_dates
-from vaultpilot.preflight import build_install_plan, execute_install_step, recommend_models
-from vaultpilot.supervisor import apply_control_action, get_sanitized_status
+from vaultpilot.preflight import build_install_plan, execute_install_step, recommend_models, run_auto_setup
+from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge
 
 
 def test_model_recommendations_by_vram() -> None:
@@ -69,3 +71,66 @@ def test_supervisor_control_pause_resume_stop(tmp_path: Path) -> None:
     assert apply_control_action(cfg, "pause")["paused"] == 1
     assert apply_control_action(cfg, "resume")["paused"] == 0
     assert apply_control_action(cfg, "stop")["stop_requested"] == 1
+
+
+def test_ollama_model_auto_pull_and_auto_setup(tmp_path: Path) -> None:
+    class _FakeResp:
+        def __init__(self, data: dict[str, object]) -> None:
+            self._data = data
+
+        def __enter__(self) -> "_FakeResp":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def read(self) -> bytes:
+            return json.dumps(self._data).encode("utf-8")
+
+    with patch("vaultpilot.ai_ops.ensure_ollama_running", return_value={"ok": True, "running": True, "models": []}):
+        with patch("urllib.request.urlopen", return_value=_FakeResp({"status": "success"})) as mock_open:
+            pull_res = ensure_ollama_model("http://localhost:11434", "qwen3-vl:4b")
+            assert pull_res["ok"] is True
+            assert pull_res["pulled"] is True
+            assert mock_open.called
+
+    cfg = AppConfig(work_dir=str(tmp_path / "work"), enable_whisper=False)
+    fake_report = {
+        "platform": "linux",
+        "gpu_name": "RTX 3060 Ti",
+        "vram_gb": 8.0,
+        "recommended": {"vlm_model": "qwen3-vl:4b"},
+        "tools": {},
+        "ollama_running": True,
+        "ollama_models": ["qwen3-vl:4b"],
+        "vlm_model_ready": True,
+        "install_plan": [],
+    }
+    with (
+        patch("vaultpilot.preflight.inspect_tools", return_value=fake_report),
+        patch("vaultpilot.preflight.ensure_ollama_running", return_value={"ok": True, "running": True, "models": ["qwen3-vl:4b"]}),
+        patch("vaultpilot.preflight.ensure_ollama_model", return_value={"ok": True, "pulled": False, "already_present": True}),
+    ):
+        setup_res = run_auto_setup(cfg, confirmed_system=False)
+        assert setup_res["ok"] is True
+
+
+def test_supervisor_http_bridge_blocks_media_routes(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.yaml"
+    work = tmp_path / "work"
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    save_config(AppConfig(archive_dir=str(archive), work_dir=str(work)), cfg_path)
+    srv, url = start_supervisor_bridge(config_path=cfg_path, host="127.0.0.1", port=0)
+    try:
+        with urllib.request.urlopen(f"{url}/health", timeout=5) as resp:
+            assert json.loads(resp.read().decode("utf-8"))["privacy_boundary"] == "sanitized_telemetry_only"
+        with urllib.request.urlopen(f"{url}/status", timeout=5) as resp:
+            assert "counts" in json.loads(resp.read().decode("utf-8"))
+        try:
+            urllib.request.urlopen(f"{url}/search", timeout=5)
+            raise AssertionError("Expected 403 error on non-supervisor route")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 403
+    finally:
+        srv.shutdown()

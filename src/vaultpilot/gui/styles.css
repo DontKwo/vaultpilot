@@ -315,6 +315,38 @@ h2 {
   margin-bottom: 12px;
 }
 
+.input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.input-row .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.btn-compact {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.warn-box {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--warn);
+  background: #231906;
+  color: #fde68a;
+  font-size: 13px;
+}
+
+.divider-line {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 14px 0;
+}
+
 .search-results {
   display: flex;
   flex-direction: column;

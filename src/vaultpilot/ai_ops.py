@@ -6,9 +6,11 @@ import importlib.util
 import io
 import json
 import logging
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import time
 from typing import Any, Callable
 import urllib.request
@@ -19,6 +21,115 @@ from vaultpilot.config import AppConfig, load_prompts
 from vaultpilot.db import ArchiveDatabase
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _find_ollama_bin() -> str | None:
+    found = shutil.which("ollama")
+    if found:
+        return found
+    if sys.platform == "win32":
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        cand = Path(local_app) / "Programs" / "Ollama" / "ollama.exe"
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def list_ollama_models(ollama_url: str, timeout_sec: float = 0.5) -> tuple[bool, list[str]]:
+    # Probe Ollama /api/tags and return (is_running, installed_model_names).
+    try:
+        req = urllib.request.Request(f"{ollama_url.rstrip('/')}/api/tags", method="GET")
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        models = [str(item.get("name", "")) for item in payload.get("models", []) if item.get("name")]
+        return True, models
+    except Exception as exc:
+        _LOGGER.debug("Ollama tags check failed: %s", exc)
+        return False, []
+
+
+def ensure_ollama_running(ollama_url: str, timeout_sec: float = 12.0) -> dict[str, Any]:
+    # Ensure local Ollama service is reachable, starting detached ollama serve if installed.
+    running, models = list_ollama_models(ollama_url)
+    if running:
+        return {"ok": True, "running": True, "models": models, "started": False}
+    ollama_bin = _find_ollama_bin()
+    if not ollama_bin:
+        return {"ok": False, "running": False, "models": [], "message": "Ollama binary not installed."}
+    kwargs: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        subprocess.Popen([ollama_bin, "serve"], **kwargs)
+    except Exception as exc:
+        return {"ok": False, "running": False, "models": [], "message": str(exc)}
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        time.sleep(0.5)
+        running, models = list_ollama_models(ollama_url)
+        if running:
+            return {"ok": True, "running": True, "models": models, "started": True}
+    return {"ok": False, "running": False, "models": [], "message": "Timed out waiting for ollama serve."}
+
+
+def _model_matches(target: str, installed: list[str]) -> bool:
+    norm = target if ":" in target else f"{target}:latest"
+    return any(item == target or item == norm for item in installed)
+
+
+def ensure_ollama_model(
+    ollama_url: str,
+    model_name: str,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    # Auto-pull the target Ollama vision model locally when missing from /api/tags.
+    state = ensure_ollama_running(ollama_url)
+    if not state.get("running"):
+        return {"ok": False, "pulled": False, "model": model_name, "message": state.get("message", "Ollama unavailable.")}
+    if _model_matches(model_name, list(state.get("models", []))):
+        return {"ok": True, "pulled": False, "already_present": True, "model": model_name}
+    if on_progress:
+        on_progress(f"Pulling local Ollama model {model_name}...")
+    req = urllib.request.Request(
+        f"{ollama_url.rstrip('/')}/api/pull",
+        data=json.dumps({"name": model_name, "stream": False}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=1800) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        status_text = str(body.get("status", "success"))
+        if on_progress:
+            on_progress(f"Ollama pull {model_name}: {status_text}")
+        return {"ok": True, "pulled": True, "model": model_name, "status": status_text}
+    except Exception as exc:
+        return {"ok": False, "pulled": False, "model": model_name, "message": str(exc)}
+
+
+def ensure_whisper_model(model_name: str, on_progress: Callable[[str], None] | None = None) -> dict[str, Any]:
+    # Pre-cache faster-whisper weights locally so video transcription works offline.
+    if importlib.util.find_spec("faster_whisper") is None:
+        return {"ok": False, "model": model_name, "message": "faster-whisper Python package is not installed."}
+    if on_progress:
+        on_progress(f"Preparing faster-whisper weights ({model_name})...")
+    whisper_mod = importlib.import_module("faster_whisper")
+    model = None
+    try:
+        download_fn = getattr(whisper_mod, "download_model", None)
+        if callable(download_fn):
+            local_path = str(download_fn(model_name))
+            return {"ok": True, "model": model_name, "path": local_path}
+        model = whisper_mod.WhisperModel(model_name, device="cpu", compute_type="int8")
+        return {"ok": True, "model": model_name, "path": "cached"}
+    except Exception as exc:
+        return {"ok": False, "model": model_name, "message": str(exc)}
+    finally:
+        if model is not None:
+            del model
+            gc.collect()
 
 
 def run_rclone_pull(remote: str, dest_dir: Path, on_progress: Callable[[str], None] | None = None) -> dict[str, Any]:
@@ -222,6 +333,8 @@ def run_stage4_vlm(cfg: AppConfig, archive_dir: Path, db: ArchiveDatabase, peopl
     # Run local VLM captioning sequentially with checkpointing and pause/stop checks.
     prompts = load_prompts(cfg)
     rows = db.list_pending_vlm()
+    if rows:
+        ensure_ollama_model(cfg.ollama_url, cfg.vlm_model)
     kf_cache = cfg.resolved_work_dir() / "keyframes_cache"
     completed = 0
     avg_ms = float(db.get_control().get("avg_vlm_ms", 0.0) or 0.0)

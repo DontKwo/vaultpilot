@@ -6,7 +6,10 @@ import platform
 import shutil
 import subprocess
 import sys
-from typing import Any
+from typing import Any, Callable
+
+from vaultpilot.ai_ops import ensure_ollama_model, ensure_ollama_running, ensure_whisper_model, list_ollama_models
+from vaultpilot.config import AppConfig
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,12 +88,17 @@ def recommend_models(vram_gb: float) -> dict[str, Any]:
 
 
 def _find_tool(name: str) -> str | None:
-    # Check PATH plus standard OS package install locations.
+    # Check PATH plus standard OS and WinGet package install locations.
     found = shutil.which(name)
     if found:
         return found
     if detect_platform() == "windows":
-        winget_root = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Packages")
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if name == "ollama":
+            cand = os.path.join(local_app, "Programs", "Ollama", "ollama.exe")
+            if os.path.isfile(cand):
+                return cand
+        winget_root = os.path.join(local_app, "Microsoft", "WinGet", "Packages")
         if os.path.isdir(winget_root):
             target = f"{name}.exe"
             for root, _, files in os.walk(winget_root):
@@ -99,13 +107,21 @@ def _find_tool(name: str) -> str | None:
     return None
 
 
-def inspect_tools(source_mode: str = "local", include_whisper: bool = True) -> dict[str, Any]:
-    # Audit required and optional external binaries plus faster-whisper availability.
+def inspect_tools(
+    source_mode: str = "local",
+    include_whisper: bool = True,
+    include_tailscale: bool = False,
+    ollama_url: str = "http://localhost:11434",
+    target_vlm: str = "qwen3-vl:4b",
+) -> dict[str, Any]:
+    # Audit required and optional external binaries, Ollama models, and faster-whisper availability.
     os_name = detect_platform()
     gpu_name, vram_gb = detect_gpu_vram_gb()
     required = ["ffmpeg", "ffprobe", "exiftool", "ollama", "docker"]
     if source_mode == "rclone":
         required.append("rclone")
+    if include_tailscale:
+        required.append("tailscale")
 
     tools: dict[str, dict[str, Any]] = {}
     for tool in required:
@@ -117,12 +133,19 @@ def inspect_tools(source_mode: str = "local", include_whisper: bool = True) -> d
         whisper_ok = importlib.util.find_spec("faster_whisper") is not None or _find_tool("whisper") is not None
     tools["faster-whisper"] = {"present": whisper_ok, "path": "python-module" if whisper_ok else ""}
 
+    ollama_running, installed_models = list_ollama_models(ollama_url)
+    norm_target = target_vlm if ":" in target_vlm else f"{target_vlm}:latest"
+    vlm_ready = any(m == target_vlm or m == norm_target for m in installed_models)
+
     return {
         "platform": os_name,
         "gpu_name": gpu_name,
         "vram_gb": vram_gb,
         "recommended": recommend_models(vram_gb),
         "tools": tools,
+        "ollama_running": ollama_running,
+        "ollama_models": installed_models,
+        "vlm_model_ready": vlm_ready,
         "install_plan": build_install_plan(tools, os_name=os_name, include_whisper=include_whisper),
     }
 
@@ -134,6 +157,7 @@ _INSTALL_COMMANDS: dict[str, dict[str, tuple[list[str], bool, str]]] = {
         "exiftool": (["winget", "install", "-e", "--id", "OliverBetz.ExifTool", "--accept-package-agreements", "--accept-source-agreements"], False, "ExifTool"),
         "ollama": (["winget", "install", "-e", "--id", "Ollama.Ollama", "--accept-package-agreements", "--accept-source-agreements"], False, "Ollama local AI runner"),
         "rclone": (["winget", "install", "-e", "--id", "Rclone.Rclone", "--accept-package-agreements", "--accept-source-agreements"], False, "rclone cloud transfer"),
+        "tailscale": (["winget", "install", "-e", "--id", "Tailscale.Tailscale", "--accept-package-agreements", "--accept-source-agreements"], True, "Tailscale private mesh VPN"),
         "docker": (["winget", "install", "-e", "--id", "Docker.DockerDesktop", "--accept-package-agreements", "--accept-source-agreements"], True, "Docker Desktop (system install)"),
     },
     "macos": {
@@ -142,6 +166,7 @@ _INSTALL_COMMANDS: dict[str, dict[str, tuple[list[str], bool, str]]] = {
         "exiftool": (["brew", "install", "exiftool"], False, "ExifTool"),
         "ollama": (["brew", "install", "ollama"], False, "Ollama local AI runner"),
         "rclone": (["brew", "install", "rclone"], False, "rclone cloud transfer"),
+        "tailscale": (["brew", "install", "--cask", "tailscale"], True, "Tailscale private mesh VPN"),
         "docker": (["brew", "install", "--cask", "docker"], True, "Docker Desktop (cask install)"),
     },
     "linux": {
@@ -150,6 +175,7 @@ _INSTALL_COMMANDS: dict[str, dict[str, tuple[list[str], bool, str]]] = {
         "exiftool": (["sudo", "apt-get", "install", "-y", "libimage-exiftool-perl"], True, "ExifTool"),
         "rclone": (["sudo", "apt-get", "install", "-y", "rclone"], True, "rclone cloud transfer"),
         "ollama": (["sh", "-c", "curl -fsSL https://ollama.com/install.sh | sh"], True, "Ollama local AI runner"),
+        "tailscale": (["sh", "-c", "curl -fsSL https://tailscale.com/install.sh | sh"], True, "Tailscale private mesh VPN"),
         "docker": (["sudo", "apt-get", "install", "-y", "docker.io", "docker-compose-plugin"], True, "Docker Engine + Compose"),
     },
 }
@@ -189,4 +215,53 @@ def execute_install_step(step: dict[str, Any], confirmed: bool = False) -> dict[
         "returncode": res.returncode,
         "stdout": res.stdout[-1500:],
         "stderr": res.stderr[-1500:],
+    }
+
+
+def run_auto_setup(
+    cfg: AppConfig,
+    confirmed_system: bool = False,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    # Install missing prerequisites, start Ollama daemon, and pull configured AI models.
+    def emit(msg: str) -> None:
+        if on_progress:
+            on_progress(msg)
+
+    include_ts = cfg.immich_access_mode == "tailscale"
+    report = inspect_tools(
+        source_mode=cfg.source_mode,
+        include_whisper=cfg.enable_whisper,
+        include_tailscale=include_ts,
+        ollama_url=cfg.ollama_url,
+        target_vlm=cfg.vlm_model,
+    )
+    install_results: list[dict[str, Any]] = []
+    for step in report["install_plan"]:
+        emit(f"Checking prerequisite: {step['label']}...")
+        install_results.append(execute_install_step(step, confirmed=confirmed_system))
+
+    emit(f"Ensuring Ollama daemon and VLM model ({cfg.vlm_model})...")
+    ollama_state = ensure_ollama_running(cfg.ollama_url)
+    vlm_pull = ensure_ollama_model(cfg.ollama_url, cfg.vlm_model, on_progress=emit) if ollama_state.get("running") else ollama_state
+
+    whisper_pull: dict[str, Any] = {"skipped": True}
+    if cfg.enable_whisper:
+        whisper_pull = ensure_whisper_model(cfg.whisper_model, on_progress=emit)
+
+    final_report = inspect_tools(
+        source_mode=cfg.source_mode,
+        include_whisper=cfg.enable_whisper,
+        include_tailscale=include_ts,
+        ollama_url=cfg.ollama_url,
+        target_vlm=cfg.vlm_model,
+    )
+    all_tools_ok = all(item.get("ok") or item.get("message", "").startswith("User confirmation") for item in install_results)
+    return {
+        "ok": all_tools_ok and bool(vlm_pull.get("ok")),
+        "install_results": install_results,
+        "ollama": ollama_state,
+        "vlm_model": vlm_pull,
+        "whisper_model": whisper_pull,
+        "preflight": final_report,
     }
