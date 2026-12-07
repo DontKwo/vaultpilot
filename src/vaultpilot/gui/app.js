@@ -1,6 +1,8 @@
 (function () {
   "use strict";
 
+  const IMMICH_LOCAL_URL = "http://localhost:2283"; // noqa: 26
+
   function byId(id) {
     return document.getElementById(id);
   }
@@ -9,12 +11,21 @@
     if (window.pywebview && window.pywebview.api && typeof window.pywebview.api[method] === "function") {
       return await window.pywebview.api[method](...(params || []));
     }
-    const resp = await fetch("/api/" + method, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ params: params || [] })
-    });
-    return await resp.json();
+    try {
+      const resp = await fetch("/api/" + method, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ params: params || [] })
+      });
+      if (!resp.ok) {
+        const errText = await resp.text();
+        throw new Error(errText || ("HTTP " + resp.status));
+      }
+      return await resp.json();
+    } catch (err) {
+      showBanner("Request failed: " + (err && err.message ? err.message : String(err)), true);
+      throw err;
+    }
   }
 
   function showBanner(msg, isError) {
@@ -172,6 +183,7 @@
 
     const localBtn = byId("autopilot.open_local");
     const tsBtn = byId("autopilot.open_tailscale");
+    localBtn.href = IMMICH_LOCAL_URL;
     localBtn.classList.toggle("hidden", !immichHealthy);
 
     const ts = state.tailscale || {};
@@ -180,7 +192,7 @@
       tsBtn.href = tsUrl;
       tsBtn.classList.remove("hidden");
       byId("autopilot-endpoint-text").textContent = `Private Tailscale HTTPS ready at ${tsUrl}`;
-      byId("immich-status-text").textContent = `Immich ${immichHealthy ? "is live at http://localhost:2283" : "compose ready"} and Tailnet HTTPS is ${tsUrl}.`;
+      byId("immich-status-text").textContent = `Immich ${immichHealthy ? `is live at ${IMMICH_LOCAL_URL}` : "compose ready"} and Tailnet HTTPS is ${tsUrl}.`;
     } else if (ts.state === "NeedsLogin" && ts.auth_url) {
       tsBtn.href = ts.auth_url;
       tsBtn.textContent = "Sign in to Tailscale";
@@ -189,7 +201,7 @@
     } else {
       tsBtn.classList.add("hidden");
       byId("autopilot-endpoint-text").textContent = immichHealthy
-        ? "Immich Web UI ready on http://localhost:2283."
+        ? `Immich Web UI ready on ${IMMICH_LOCAL_URL}.`
         : "Start Autopilot or Immich to launch your private gallery.";
     }
   }
@@ -482,6 +494,9 @@
       showBanner(res.ok ? "Resuming interrupted run from checkpoint." : (res.message || "Could not resume."), !res.ok);
     });
     byId("autopilot.reset_idle").addEventListener("click", async () => {
+      if (!window.confirm("Reset pipeline state to idle?")) {
+        return;
+      }
       await callApi("control_pipeline", ["reset_idle"]);
       showBanner("Pipeline state reset to idle.", false);
       await pollLogs();
@@ -572,7 +587,7 @@
       const label = byId("storage.format_label").value.trim();
       const res = await callApi("format_drive", [drive, fs, label, "", false]);
       if (res.ok && res.confirm_token) {
-        byId("storage-logs").textContent = `Format Preview:\nCommand: ${res.cmd.join(" ")}\nRequired Confirm Token: ${res.confirm_token}`;
+        byId("storage-logs").textContent = ["Format Preview:", `Command: ${res.cmd.join(" ")}`, `Required Confirm Token: ${res.confirm_token}`].join("\n");
         showBanner(`Preview ready. Type '${res.confirm_token}' and check confirm to format.`, false);
       } else {
         showBanner(res.message || "Format blocked.", true);
@@ -611,6 +626,9 @@
       showBanner(res.ok ? "Prompts validated and saved." : (res.message || "Prompt save failed."), !res.ok);
     });
     byId("supervisor.reset_prompts").addEventListener("click", async () => {
+      if (!window.confirm("Restore prompt templates to defaults?")) {
+        return;
+      }
       const res = await callApi("reset_prompt_templates", []);
       if (res.ok) {
         byId("supervisor.prompt_system").value = res.system_prompt || "";

@@ -2,8 +2,8 @@
 from dataclasses import asdict
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-import platform
 import subprocess
+import sys
 import threading
 from typing import Any, Callable
 
@@ -334,10 +334,9 @@ class VaultPilotApi:
         target = (root / rel_path).resolve()
         if not target.is_relative_to(root) or not target.exists():
             return {"ok": False, "message": "File is missing from archive."}
-        sys_name = platform.system().lower()
-        if sys_name == "windows":
+        if sys.platform.startswith("win"):
             subprocess.Popen(["explorer", "/select,", str(target)])
-        elif sys_name == "darwin":
+        elif sys.platform == "darwin":
             subprocess.Popen(["open", "-R", str(target)])
         else:
             subprocess.Popen(["xdg-open", str(target.parent)])

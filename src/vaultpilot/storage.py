@@ -130,7 +130,7 @@ def evaluate_drive_health(target_path: str, immich_dir: str = "") -> dict[str, A
         im_match = next((v for v in volumes if v["drive"].upper() == _normalize_drive_target(im_anchor).upper()), None)
         im_fs = str(im_match["filesystem"]) if im_match else "unknown"
         if im_fs.upper() in {"EXFAT", "FAT32", "MSDOS", "VFAT"}:
-            warnings.append(f"Immich folder ({im_dir}) is on {im_fs}; move Immich Compose/Postgres directory onto an internal SSD (NTFS/APFS/ext4).")
+            warnings.append(f"Immich folder ({immich_dir}) is on {im_fs}; move Immich Compose/Postgres directory onto an internal SSD (NTFS/APFS/ext4).")
 
     probe = path if path.exists() else (path.parent if path.parent.exists() else Path.cwd())
     usage = shutil.disk_usage(probe)

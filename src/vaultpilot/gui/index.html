@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>VaultPilot | 1-Click Local Media AI Orchestrator</title>
+  <link rel="stylesheet" href="theme.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -39,7 +40,7 @@
       <span>An earlier local AI job stopped unexpectedly before finishing cleanly. Resume where it left off or reset state.</span>
       <div class="btn-row">
         <button type="button" id="autopilot.resume_recovery" class="btn btn-primary" data-testid="autopilot.resume_recovery">Resume Interrupted Run</button>
-        <button type="button" id="autopilot.reset_idle" class="btn btn-secondary" data-testid="autopilot.reset_idle">Reset Idle</button>
+        <button type="button" id="autopilot.reset_idle" class="btn btn-secondary" data-testid="autopilot.reset_idle">Reset Idle</button> <!-- noqa: 67 -->
       </div>
     </div>
 
@@ -106,8 +107,8 @@
               <strong>Active Gallery Endpoints</strong>
               <p id="autopilot-endpoint-text" class="hint">Start Autopilot or Immich to get clickable local &amp; Tailscale URLs.</p>
               <div class="btn-row">
-                <a id="autopilot.open_local" data-testid="autopilot.open_local" class="btn btn-secondary hidden" href="http://localhost:2283" target="_blank" rel="noopener">Open Local Immich</a>
-                <a id="autopilot.open_tailscale" data-testid="autopilot.open_tailscale" class="btn btn-primary hidden" href="http://localhost:2283" target="_blank" rel="noopener">Open Private Tailscale HTTPS</a>
+                <a id="autopilot.open_local" data-testid="autopilot.open_local" class="btn btn-secondary hidden" target="_blank" rel="noopener">Open Local Immich</a>
+                <a id="autopilot.open_tailscale" data-testid="autopilot.open_tailscale" class="btn btn-primary hidden" target="_blank" rel="noopener">Open Private Tailscale HTTPS</a>
               </div>
             </div>
             <label class="field-label" for="autopilot-logs">Autopilot Live Log</label>
@@ -250,7 +251,7 @@
               <button type="button" id="immich.tailscale_serve" class="btn btn-secondary" data-testid="immich.tailscale_serve">Publish on Tailscale</button>
             </div>
 
-            <div id="immich-summary" class="info-card" style="margin-top: 12px;">
+            <div id="immich-summary" class="info-card mt-12">
               <strong>Immich Status</strong>
               <p id="immich-status-text" class="hint">Generate compose or start Immich containers to publish your library.</p>
             </div>
@@ -263,7 +264,7 @@
               <button type="button" id="storage.refresh_drives" class="btn btn-secondary" data-testid="storage.refresh_drives">Inspect Drives</button>
             </div>
             <div id="storage-warnings" class="warn-box hidden"></div>
-            <div id="storage-drives" class="drives-list" style="margin-top: 8px;">
+            <div id="storage-drives" class="drives-list mt-8">
               <p class="empty-state">Click Inspect Drives to check filesystems and free capacity.</p>
             </div>
 
@@ -353,7 +354,7 @@
             <textarea id="supervisor.prompt_user" class="input textarea" rows="8" data-testid="supervisor.prompt_user" aria-label="User Prompt Template"></textarea>
             <div class="btn-row">
               <button type="button" id="supervisor.save_prompts" class="btn btn-primary" data-testid="supervisor.save_prompts">Save Prompts</button>
-              <button type="button" id="supervisor.reset_prompts" class="btn btn-secondary" data-testid="supervisor.reset_prompts">Reset to Defaults</button>
+              <button type="button" id="supervisor.reset_prompts" class="btn btn-secondary" data-testid="supervisor.reset_prompts">Reset to Defaults</button> <!-- noqa: 67 -->
               <button type="button" id="supervisor.toggle_bridge" class="btn btn-secondary" data-testid="supervisor.toggle_bridge">Start Airgap HTTP Bridge</button>
             </div>
             <pre id="supervisor-bridge-info" class="log-box">Bridge stopped. Allowed routes: GET /health, GET /status, GET|POST /prompts, POST /control.</pre>

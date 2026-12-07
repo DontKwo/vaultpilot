@@ -17,6 +17,7 @@ from typing import Any
 import webview
 
 from vaultpilot.gui.api import VaultPilotApi
+from vaultpilot.gui.theme import WINDOW_BACKGROUND
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_BODY_BYTES = 1_048_576
@@ -217,7 +218,7 @@ def launch_desktop_gui(config_path: Path | None = None) -> int:
         "width": 1220,
         "height": 820,
         "min_size": (360, 560),
-        "background_color": "#0b1120",
+        "background_color": WINDOW_BACKGROUND,
     }
     webview.create_window(**window_kwargs)
     start_kwargs: dict[str, Any] = {}
