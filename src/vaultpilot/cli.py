@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 import time
 
+from vaultpilot import __version__
 from vaultpilot.config import AppConfig, load_config, load_prompts, reset_prompts, save_config, save_prompts
 from vaultpilot.db import ArchiveDatabase
 from vaultpilot.gui.server import capture_screenshot, launch_desktop_gui, run_self_test, start_local_server
@@ -208,10 +209,11 @@ def _cmd_storage(cfg: AppConfig, args: argparse.Namespace) -> int:
         print(json.dumps(evaluate_drive_health(target, immich_dir=str(cfg.resolved_immich_dir())), indent=2))
         return 0
     if args.st_cmd == "format":
+        protected = (cfg.archive_dir, str(cfg.resolved_work_dir()), cfg.backup_dir, str(cfg.resolved_immich_dir()))
         if not args.execute:
-            print(json.dumps(build_format_plan(args.drive, filesystem=args.fs, label=args.label), indent=2))
+            print(json.dumps(build_format_plan(args.drive, filesystem=args.fs, label=args.label, protected_paths=protected), indent=2))
             return 0
-        res = execute_format_volume(args.drive, args.fs, args.label, args.confirm_token, confirmed=True)
+        res = execute_format_volume(args.drive, args.fs, args.label, args.confirm_token, confirmed=True, protected_paths=protected)
         print(json.dumps(res, indent=2))
         return 0 if res.get("ok") else 1
     if args.st_cmd == "mirror":
@@ -267,9 +269,11 @@ def build_parser() -> argparse.ArgumentParser:
     # Build CLI argument parser supporting Autopilot, GUI, setup, storage, Immich, and supervisor bridge.
     parser = argparse.ArgumentParser(prog="vaultpilot", description="VaultPilot local media archive AI orchestrator")
     parser.add_argument("--config", type=str, default=None, help="Path to config.yaml override")
+    parser.add_argument("--version", action="version", version=f"vaultpilot {__version__}")
     parser.add_argument("--self-test", action="store_true", help="Run GUI/API self-test and exit")
     parser.add_argument("--screenshot", type=str, default=None, help="Capture GUI screenshot to PNG path")
     parser.add_argument("--headless", action="store_true", help="Serve web dashboard on localhost without PyWebView")
+    parser.add_argument("--port", type=int, default=0, help="Port for --headless (0 picks a free port)")
 
     sub = parser.add_subparsers(dest="command")
 
@@ -385,7 +389,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.screenshot:
         return capture_screenshot(Path(args.screenshot), config_path=cfg_path)
     if args.headless:
-        _, url, _ = start_local_server(config_path=cfg_path)
+        _, url, _ = start_local_server(config_path=cfg_path, port=args.port)
         print(f"VaultPilot web dashboard serving at {url}")
         try:
             while True:

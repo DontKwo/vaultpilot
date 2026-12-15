@@ -7,7 +7,7 @@ Cloud AI assistants (Antigravity, Claude Code, Codex, Cursor, Copilot, or Gemini
 - Never open, view, decode, thumbnail, or read any photo/video file (`.jpg`, `.jpeg`, `.png`, `.heic`, `.webp`, `.tif`, `.tiff`, `.bmp`, `.raw`, `.mp4`, `.mov`, `.avi`, `.mkv`, `.m4v`, `.wmv`).
 - Never list directories, glob, or inspect filenames inside the user's `archive_dir`, `backup_dir`, or `rclone` remotes (`ls`, `dir`, `tree`, `find`, `Get-ChildItem`, `rclone ls`, `rclone lsd`, `exiftool`, `ffprobe` against user media paths).
 - Never read generated metadata or reports (`.xmp`, `.srt`, `.vtt`, `pipeline.db`, `archive_index.db`, `manifest.sha256`, `duplicates_report.csv`, `corrupt_report.csv`, `audio_cache/`, `keyframes_cache/`) and never query `immich_postgres` directly.
-- Never run `vaultpilot search`, never call GUI endpoints `/api/search` or `/api/logs`, and never pass `--screenshot` when user media folders are configured.
+- Never run `vaultpilot search`, never call GUI endpoints `/api/search`, `/thumb`, or `/api/logs`, and never pass `--screenshot` when user media folders are configured.
 - Always pass `--redacted` on `vaultpilot autopilot`, `vaultpilot run`, or `vaultpilot storage mirror` so mismatch filenames never print to stdout.
 
 ### Permitted Sanitized Commands Only

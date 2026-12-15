@@ -1,6 +1,7 @@
 """Deterministic media auditing, date inference, duplicate detection, lossless JPEG pass, and XMP/FTS export."""
 import csv
 import hashlib
+import io
 import json
 import logging
 import os
@@ -12,7 +13,7 @@ from xml.sax.saxutils import escape
 
 import imagehash
 import pillow_heif
-from PIL import Image
+from PIL import Image, ImageOps
 
 from vaultpilot.db import ArchiveDatabase, wait_if_paused_or_stopped
 from vaultpilot.tools import build_tool_env, resolve_tool
@@ -180,6 +181,7 @@ def run_stage0_audit(
                         optimized_jpegs += 1
                     sha = compute_sha256(full)
                     status = db.upsert_audit_item(rel, sha, size_bytes, media_type, corrupt=not healthy, mtime_ns=mtime_ns, conn=conn)
+                    conn.commit()
                     if status == "new":
                         new_files += 1
                     elif status == "modified":
@@ -305,6 +307,7 @@ def run_stage1_dates(
             embedded = _read_embedded_date(full, media_type=media_type)
             if embedded:
                 db.set_date_info(rel, date_iso=embedded, date_source="exif", conn=conn)
+                conn.commit()
                 updated += 1
             else:
                 inferred = infer_date_from_path(rel)
@@ -319,31 +322,47 @@ def run_stage1_dates(
                     )
                 source = "path" if inferred else "unknown"
                 db.set_date_info(rel, date_iso=inferred, date_source=source, conn=conn)
+                conn.commit()
                 updated += 1
             if on_progress and updated % 250 == 0:
                 on_progress(f"Stage 1 dates: normalized {updated}/{len(rows)} files...")
     return {"dated": updated}
 
 
+_PHASH_BANDS = ((0, 13), (13, 13), (26, 13), (39, 13), (52, 12))
+
+
 def _cluster_visual_phashes(entries: list[tuple[str, str]], max_distance: int = 4) -> list[list[tuple[str, str]]]:
-    # Group perceptual hashes within Hamming distance threshold without re-reading disk images.
-    parsed: list[tuple[str, str, imagehash.ImageHash]] = []
+    # Group 64-bit perceptual hashes within the Hamming threshold using band buckets, not all pairs.
+    if max_distance >= len(_PHASH_BANDS):
+        raise ValueError("max_distance must be smaller than the number of hash bands (5).")
+    parsed: list[tuple[str, str, int]] = []
     for rel, hstr in entries:
-        try:
-            parsed.append((rel, hstr, imagehash.hex_to_hash(hstr)))
-        except Exception:
+        if len(hstr) != 16:
             continue
+        try:
+            parsed.append((rel, hstr, int(hstr, 16)))
+        except ValueError:
+            continue
+
+    buckets: dict[tuple[int, int], list[int]] = {}
+    for idx, (_, _, bits) in enumerate(parsed):
+        for band, (shift, width) in enumerate(_PHASH_BANDS):
+            buckets.setdefault((band, (bits >> shift) & ((1 << width) - 1)), []).append(idx)
 
     used = [False] * len(parsed)
     clusters: list[list[tuple[str, str]]] = []
-    for i, (rel_i, hex_i, hash_i) in enumerate(parsed):
+    for i, (rel_i, hex_i, bits_i) in enumerate(parsed):
         if used[i]:
             continue
+        candidates: set[int] = set()
+        for band, (shift, width) in enumerate(_PHASH_BANDS):
+            candidates.update(buckets[(band, (bits_i >> shift) & ((1 << width) - 1))])
         group = [(rel_i, hex_i)]
-        for j in range(i + 1, len(parsed)):
-            if used[j]:
+        for j in sorted(candidates):
+            if j <= i or used[j]:
                 continue
-            if (hash_i - parsed[j][2]) <= max_distance:
+            if (bits_i ^ parsed[j][2]).bit_count() <= max_distance:
                 used[j] = True
                 group.append((parsed[j][0], parsed[j][1]))
         if len(group) > 1:
@@ -421,6 +440,47 @@ def run_stage2_dupes(
     return {"duplicate_groups": dup_groups, "flagged_files": len(report_rows)}
 
 
+_SIDECAR_SIGNATURE = (
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
+    '  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+    '    <rdf:Description rdf:about=""\n'
+    '      xmlns:dc="http://purl.org/dc/elements/1.1/"\n'
+    '      xmlns:tiff="http://ns.adobe.com/tiff/1.0/"\n'
+    '      xmlns:xmp="http://ns.adobe.com/xap/1.0/"\n'
+    '      xmlns:lr="http://ns.adobe.com/lightroom/1.0/">\n'
+)
+
+
+def is_own_sidecar(sidecar_path: Path) -> bool:
+    # Report whether a sidecar file carries the exact header this app writes.
+    try:
+        text = sidecar_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return _SIDECAR_SIGNATURE in text.replace("\r\n", "\n")
+
+
+def render_thumbnail(archive_dir: str, rel_path: str, max_px: int = 256) -> bytes | None:
+    # Return a JPEG thumbnail for an archive image; None when the path leaves the archive or cannot be read.
+    if not archive_dir or not rel_path:
+        return None
+    root_str = os.path.realpath(archive_dir)
+    prefix = root_str if root_str.endswith(os.sep) else f"{root_str}{os.sep}"
+    candidate_str = os.path.realpath(os.path.join(root_str, rel_path))
+    if not candidate_str.startswith(prefix) or not os.path.isfile(candidate_str) or classify_media_type(Path(candidate_str)) != "image":
+        return None
+    try:
+        with Image.open(candidate_str) as img:
+            upright = ImageOps.exif_transpose(img)
+            upright.thumbnail((max_px, max_px))
+            buf = io.BytesIO()
+            upright.convert("RGB").save(buf, format="JPEG", quality=80)
+            return buf.getvalue()
+    except Exception as exc:
+        _LOGGER.debug("Thumbnail render skipped for %s: %s", rel_path, exc)
+        return None
+
+
 def build_xmp_sidecar_xml(
     description: str,
     tags: list[str],
@@ -434,14 +494,8 @@ def build_xmp_sidecar_xml(
     hier_items = "\n".join(f"          <rdf:li>{escape(h)}</rdf:li>" for h in hierarchical_tags if h)
     return (
         '<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>\n'
-        '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n'
-        '  <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
-        '    <rdf:Description rdf:about=""\n'
-        '      xmlns:dc="http://purl.org/dc/elements/1.1/"\n'
-        '      xmlns:tiff="http://ns.adobe.com/tiff/1.0/"\n'
-        '      xmlns:xmp="http://ns.adobe.com/xap/1.0/"\n'
-        '      xmlns:lr="http://ns.adobe.com/lightroom/1.0/">\n'
-        f"{date_elem}"
+        + _SIDECAR_SIGNATURE
+        + f"{date_elem}"
         "      <dc:description>\n"
         "        <rdf:Alt>\n"
         f'          <rdf:li xml:lang="x-default">{desc_escaped}</rdf:li>\n'
@@ -474,6 +528,7 @@ def run_stage5_xmp_and_fts(
     # Atomically write dirty <file>.<ext>.xmp sidecars and refresh archive_index.db FTS5 rows.
     rows = db.list_exportable_items(force_all=force_all)
     written = 0
+    foreign_rows: list[list[str]] = []
     with db.batch_pipeline() as conn:
         for row in rows:
             if wait_if_paused_or_stopped(db):
@@ -506,13 +561,27 @@ def run_stage5_xmp_and_fts(
 
             xml_text = build_xmp_sidecar_xml(full_desc, flat_tags, hier_tags, date_iso)
             sidecar_path = Path(f"{media_path}.xmp")
-            tmp_path = Path(f"{media_path}.xmp.tmp")
-            tmp_path.write_text(xml_text, encoding="utf-8")
-            tmp_path.replace(sidecar_path)
+            base_sidecar = media_path.with_suffix(".xmp")
+            foreign = (sidecar_path.exists() and not is_own_sidecar(sidecar_path)) or (base_sidecar.exists() and not is_own_sidecar(base_sidecar))
+            if foreign:
+                foreign_rows.append([rel])
+            else:
+                tmp_path = Path(f"{media_path}.xmp.tmp")
+                tmp_path.write_text(xml_text, encoding="utf-8")
+                tmp_path.replace(sidecar_path)
+                written += 1
 
             db.upsert_fts_entry(rel, date_iso, people, vlm_data, transcript, media_type=media_type)
             db.set_xmp_done(rel, conn=conn)
-            written += 1
+            conn.commit()
             if on_progress and written % 250 == 0:
                 on_progress(f"Stage 5 XMP & Search Index: exported {written}/{len(rows)} items...")
-    return {"xmp_written": written}
+    conflicts_tmp = db.work_dir / "sidecar_conflicts.csv.tmp"
+    with conflicts_tmp.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["rel_path"])
+        writer.writerows(foreign_rows)
+    conflicts_tmp.replace(db.work_dir / "sidecar_conflicts.csv")
+    if foreign_rows and on_progress:
+        on_progress(f"Stage 5: kept {len(foreign_rows)} existing sidecars from other apps (see sidecar_conflicts.csv).")
+    return {"xmp_written": written, "xmp_skipped_foreign": len(foreign_rows)}

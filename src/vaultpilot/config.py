@@ -1,6 +1,9 @@
 """Configuration and prompt schema management for VaultPilot."""
 from dataclasses import asdict, dataclass
+import os
 from pathlib import Path
+import shutil
+import sys
 from typing import Any
 import yaml
 
@@ -57,6 +60,7 @@ class AppConfig:
     auto_mirror_backup: bool = False
     autopilot_include_immich: bool = True
     prompts_file: str = ""
+    ui_theme: str = "system"
 
     def resolved_work_dir(self) -> Path:
         # Return SSD working directory defaulting to ~/.vaultpilot/work.
@@ -82,6 +86,11 @@ def default_config_path() -> Path:
     return Path.home() / ".vaultpilot" / "config.yaml"
 
 
+def unreadable_copy_path(target: Path) -> Path:
+    # Return where an unparseable config file is kept.
+    return target.with_name(f"{target.name}.unreadable")
+
+
 def load_config(path: Path | None = None) -> AppConfig:
     # Load YAML config into AppConfig, filling defaults safely for omitted or malformed entries.
     target = path or default_config_path()
@@ -90,6 +99,9 @@ def load_config(path: Path | None = None) -> AppConfig:
     try:
         raw = yaml.safe_load(target.read_text(encoding="utf-8"))
     except yaml.YAMLError:
+        keep = unreadable_copy_path(target)
+        if not keep.exists():
+            shutil.copy2(target, keep)
         return AppConfig()
     if not isinstance(raw, dict):
         return AppConfig()
@@ -112,6 +124,10 @@ def apply_config_updates(cfg: AppConfig, updates: dict[str, Any]) -> AppConfig:
             if url_str and not url_str.startswith(("http://", "https://")):
                 raise ValueError("ollama_url must start with http:// or https://")
             cfg.ollama_url = url_str or "http://localhost:11434"
+        elif key == "ui_theme":
+            if str(value) not in {"system", "light", "dark"}:
+                raise ValueError("ui_theme must be system, light or dark")
+            cfg.ui_theme = str(value)
         elif isinstance(getattr(cfg, key), bool):
             setattr(cfg, key, bool(value))
         else:
@@ -126,6 +142,8 @@ def save_config(cfg: AppConfig, path: Path | None = None) -> Path:
     tmp_file = target.with_suffix(".yaml.tmp")
     tmp_file.write_text(yaml.safe_dump(asdict(cfg), sort_keys=False), encoding="utf-8")
     tmp_file.replace(target)
+    if not sys.platform.startswith("win"):
+        target.chmod(0o600)
     return target
 
 
@@ -171,6 +189,8 @@ def save_prompts(cfg: AppConfig, system_prompt: str, user_prompt: str, version: 
     tmp_file = target.with_suffix(".yaml.tmp")
     tmp_file.write_text(yaml.safe_dump(payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
     tmp_file.replace(target)
+    if not sys.platform.startswith("win"):
+        target.chmod(0o600)
     return target
 
 

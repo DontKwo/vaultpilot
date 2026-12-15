@@ -1,20 +1,42 @@
 (function () {
   "use strict";
 
+  const IMMICH_LOCAL_URL = "http://localhost:2283"; // noqa: 26
+
   function byId(id) {
     return document.getElementById(id);
+  }
+
+  const THEME_ORDER = ["system", "light", "dark"];
+  let themeMode = "system";
+
+  function applyTheme(mode) {
+    themeMode = THEME_ORDER.includes(mode) ? mode : "system";
+    const systemLight = window.matchMedia("(prefers-color-scheme: light)").matches;
+    const resolved = themeMode === "system" ? (systemLight ? "light" : "dark") : themeMode;
+    document.documentElement.dataset.theme = resolved;
+    byId("theme.toggle").textContent = `Theme: ${themeMode}`;
   }
 
   async function callApi(method, params) {
     if (window.pywebview && window.pywebview.api && typeof window.pywebview.api[method] === "function") {
       return await window.pywebview.api[method](...(params || []));
     }
-    const resp = await fetch("/api/" + method, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ params: params || [] })
-    });
-    return await resp.json();
+    try {
+      const resp = await fetch("/api/" + method, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ params: params || [] })
+      });
+      if (!resp.ok) {
+        const errText = await resp.text();
+        throw new Error(errText || ("HTTP " + resp.status));
+      }
+      return await resp.json();
+    } catch (err) {
+      showBanner("Request failed: " + (err && err.message ? err.message : String(err)), true);
+      throw err;
+    }
   }
 
   function showBanner(msg, isError) {
@@ -172,6 +194,7 @@
 
     const localBtn = byId("autopilot.open_local");
     const tsBtn = byId("autopilot.open_tailscale");
+    localBtn.href = IMMICH_LOCAL_URL;
     localBtn.classList.toggle("hidden", !immichHealthy);
 
     const ts = state.tailscale || {};
@@ -180,7 +203,7 @@
       tsBtn.href = tsUrl;
       tsBtn.classList.remove("hidden");
       byId("autopilot-endpoint-text").textContent = `Private Tailscale HTTPS ready at ${tsUrl}`;
-      byId("immich-status-text").textContent = `Immich ${immichHealthy ? "is live at http://localhost:2283" : "compose ready"} and Tailnet HTTPS is ${tsUrl}.`;
+      byId("immich-status-text").textContent = `Immich ${immichHealthy ? `is live at ${IMMICH_LOCAL_URL}` : "compose ready"} and Tailnet HTTPS is ${tsUrl}.`;
     } else if (ts.state === "NeedsLogin" && ts.auth_url) {
       tsBtn.href = ts.auth_url;
       tsBtn.textContent = "Sign in to Tailscale";
@@ -189,7 +212,7 @@
     } else {
       tsBtn.classList.add("hidden");
       byId("autopilot-endpoint-text").textContent = immichHealthy
-        ? "Immich Web UI ready on http://localhost:2283."
+        ? `Immich Web UI ready on ${IMMICH_LOCAL_URL}.`
         : "Start Autopilot or Immich to launch your private gallery.";
     }
   }
@@ -199,6 +222,11 @@
       renderTools(state.preflight);
     }
     updateEndpoints(state);
+    const privacyPill = byId("badge-privacy");
+    const localAi = state.ai_endpoint_local !== false;
+    privacyPill.textContent = localAi ? "AI: on this machine" : "AI: remote Ollama host";
+    privacyPill.classList.toggle("pill-safe", localAi);
+    privacyPill.classList.toggle("pill-warn", !localAi);
 
     const tel = state.telemetry || {};
     const counts = tel.counts || {};
@@ -266,6 +294,7 @@
   async function refreshState() {
     const state = await callApi("get_state", []);
     const cfg = state.config || {};
+    applyTheme(cfg.ui_theme || "system");
     setInputUnlessFocused("setup.source_mode", cfg.source_mode || "local");
     setInputUnlessFocused("autopilot.source_mode", cfg.source_mode || "local");
     setInputUnlessFocused("setup.rclone_remote", cfg.rclone_remote || "");
@@ -278,6 +307,7 @@
     setInputUnlessFocused("autopilot.access_mode", cfg.immich_access_mode || "tailscale");
     setInputUnlessFocused("immich.domain", cfg.immich_domain || "");
     setInputUnlessFocused("immich.cloudflare_token", cfg.cloudflare_tunnel_token || "");
+    byId("immich.cloudflare_token").placeholder = cfg.cloudflare_tunnel_token_set ? "Token saved. Type a new one to replace it." : "Paste tunnel token";
     setInputUnlessFocused("storage.backup_dir", cfg.backup_dir || "");
     setInputUnlessFocused("autopilot.backup_dir", cfg.backup_dir || "");
     setInputUnlessFocused("setup.vlm_model", cfg.vlm_model || "qwen3-vl:4b");
@@ -299,6 +329,9 @@
     const prompts = state.prompts || {};
     setInputUnlessFocused("supervisor.prompt_system", prompts.system_prompt || "");
     setInputUnlessFocused("supervisor.prompt_user", prompts.user_prompt || "");
+    if (state.config_warning) {
+      showBanner(`Your settings file could not be read, so defaults are in use. A copy of the old file is at ${state.config_warning}. Delete that copy to hide this message.`, true);
+    }
   }
 
   function gatherSettingsPayload(preferAutopilot) {
@@ -331,20 +364,40 @@
     const query = byId("search.query_input").value.trim();
     const year = byId("search.year_filter").value;
     const mtype = byId("search.type_filter").value;
-    const res = await callApi("search_archive", [query, 50, year, mtype]);
+    byId("search-summary").textContent = "Searching...";
+    let res;
+    try {
+      res = await callApi("search_archive", [query, 50, year, mtype]);
+    } catch (_err) {
+      byId("search-summary").textContent = "Search failed. Check that VaultPilot is still running.";
+      return;
+    }
     const box = byId("search-results");
     box.replaceChildren();
     byId("search-summary").textContent = `Found ${res.count || 0} matching item(s) out of ${(res.facets && res.facets.indexed) || 0} indexed.`;
     if (!res.results || !res.results.length) {
       const emptyEl = document.createElement("p");
       emptyEl.className = "empty-state";
-      emptyEl.textContent = "No matching files indexed yet.";
+      const indexed = (res.facets && res.facets.indexed) || 0;
+      emptyEl.textContent = indexed === 0 ? "Nothing is indexed yet. Run Autopilot or the Pipeline tab first." : `No results for "${query}". Try fewer words or clear the filters.`;
       box.appendChild(emptyEl);
       return;
     }
     res.results.forEach((item) => {
       const card = document.createElement("div");
       card.className = "result-card";
+      const thumb = document.createElement(item.media_type === "image" ? "img" : "div");
+      thumb.className = "result-thumb";
+      if (item.media_type === "image") {
+        thumb.alt = "";
+        thumb.loading = "lazy";
+        thumb.src = `/thumb?rel=${encodeURIComponent(item.rel_path || "")}`;
+        thumb.addEventListener("error", () => { thumb.style.visibility = "hidden"; });
+      } else {
+        thumb.classList.add("result-thumb-empty");
+        thumb.textContent = "Video";
+      }
+      const textCol = document.createElement("div");
       const head = document.createElement("div");
       head.className = "result-head";
       const title = document.createElement("strong");
@@ -368,20 +421,20 @@
       meta.textContent = `${dateStr} · ${item.media_type || "media"} · People: ${item.people || "none"}`;
       const body = document.createElement("div");
       body.textContent = item.summary || "";
-      card.appendChild(head);
-      card.appendChild(meta);
-      card.appendChild(body);
+      textCol.appendChild(head);
+      textCol.appendChild(meta);
+      textCol.appendChild(body);
       if (item.ocr_text) {
         const ocr = document.createElement("div");
         ocr.className = "hint";
         ocr.textContent = `OCR: ${item.ocr_text}`;
-        card.appendChild(ocr);
+        textCol.appendChild(ocr);
       }
       if (item.transcript_snippet) {
         const tr = document.createElement("div");
         tr.className = "hint";
         tr.textContent = `Speech: ${item.transcript_snippet}`;
-        card.appendChild(tr);
+        textCol.appendChild(tr);
       }
       if (item.tags) {
         const tagRow = document.createElement("div");
@@ -396,13 +449,21 @@
           chip.textContent = clean;
           tagRow.appendChild(chip);
         });
-        card.appendChild(tagRow);
+        textCol.appendChild(tagRow);
       }
+      card.appendChild(thumb);
+      card.appendChild(textCol);
       box.appendChild(card);
     });
   }
 
   function wireEvents() {
+    byId("theme.toggle").addEventListener("click", async () => {
+      const next = THEME_ORDER[(THEME_ORDER.indexOf(themeMode) + 1) % THEME_ORDER.length];
+      applyTheme(next);
+      await callApi("save_settings", [{ ui_theme: next }]);
+    });
+
     document.querySelectorAll(".tab-btn").forEach((btn) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
     });
@@ -482,6 +543,9 @@
       showBanner(res.ok ? "Resuming interrupted run from checkpoint." : (res.message || "Could not resume."), !res.ok);
     });
     byId("autopilot.reset_idle").addEventListener("click", async () => {
+      if (!window.confirm("Reset pipeline state to idle?")) {
+        return;
+      }
       await callApi("control_pipeline", ["reset_idle"]);
       showBanner("Pipeline state reset to idle.", false);
       await pollLogs();
@@ -572,7 +636,7 @@
       const label = byId("storage.format_label").value.trim();
       const res = await callApi("format_drive", [drive, fs, label, "", false]);
       if (res.ok && res.confirm_token) {
-        byId("storage-logs").textContent = `Format Preview:\nCommand: ${res.cmd.join(" ")}\nRequired Confirm Token: ${res.confirm_token}`;
+        byId("storage-logs").textContent = ["Format Preview:", `Command: ${res.cmd.join(" ")}`, `Required Confirm Token: ${res.confirm_token}`].join("\n");
         showBanner(`Preview ready. Type '${res.confirm_token}' and check confirm to format.`, false);
       } else {
         showBanner(res.message || "Format blocked.", true);
@@ -611,6 +675,9 @@
       showBanner(res.ok ? "Prompts validated and saved." : (res.message || "Prompt save failed."), !res.ok);
     });
     byId("supervisor.reset_prompts").addEventListener("click", async () => {
+      if (!window.confirm("Restore prompt templates to defaults?")) {
+        return;
+      }
       const res = await callApi("reset_prompt_templates", []);
       if (res.ok) {
         byId("supervisor.prompt_system").value = res.system_prompt || "";

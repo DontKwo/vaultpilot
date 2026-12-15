@@ -5,7 +5,7 @@ import sys
 
 
 def build_bundle() -> int:
-    # Package main.py, GUI assets, Whisper VAD data, HEIC bindings, and brand icon.
+    # Package main.py, GUI assets, the Whisper runtime, HEIC bindings, and brand icon as a folder build.
     root = Path(__file__).resolve().parents[1]
     sep = ";" if sys.platform == "win32" else ":"
     icon_file = root / "assets" / ("icon.ico" if sys.platform == "win32" else "icon.png")
@@ -18,7 +18,7 @@ def build_bundle() -> int:
         "--clean",
         "--name",
         "VaultPilot",
-        "--onefile" if sys.platform == "win32" else "--onedir",
+        "--onedir",
         "--windowed",
         "--paths",
         str(root / "src"),
@@ -29,12 +29,18 @@ def build_bundle() -> int:
         "--collect-data",
         "faster_whisper",
         "--hidden-import",
+        "faster_whisper",
+        "--hidden-import",
+        "ctranslate2",
+        "--hidden-import",
         "pillow_heif",
         "--exclude-module",
         "pytest",
         "--exclude-module",
         "playwright",
     ]
+    if sys.platform.startswith("linux"):
+        cmd.extend(["--hidden-import", "webview.platforms.gtk"])
     if icon_file.is_file():
         cmd.extend(["--icon", str(icon_file)])
     cmd.append(str(root / "main.py"))

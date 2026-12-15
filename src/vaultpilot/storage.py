@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import platform
 import shutil
 import subprocess
@@ -130,7 +130,7 @@ def evaluate_drive_health(target_path: str, immich_dir: str = "") -> dict[str, A
         im_match = next((v for v in volumes if v["drive"].upper() == _normalize_drive_target(im_anchor).upper()), None)
         im_fs = str(im_match["filesystem"]) if im_match else "unknown"
         if im_fs.upper() in {"EXFAT", "FAT32", "MSDOS", "VFAT"}:
-            warnings.append(f"Immich folder ({im_dir}) is on {im_fs}; move Immich Compose/Postgres directory onto an internal SSD (NTFS/APFS/ext4).")
+            warnings.append(f"Immich folder ({immich_dir}) is on {im_fs}; move Immich Compose/Postgres directory onto an internal SSD (NTFS/APFS/ext4).")
 
     probe = path if path.exists() else (path.parent if path.parent.exists() else Path.cwd())
     usage = shutil.disk_usage(probe)
@@ -145,32 +145,34 @@ def evaluate_drive_health(target_path: str, immich_dir: str = "") -> dict[str, A
     }
 
 
-def build_format_plan(drive_target: str, filesystem: str = "exfat", label: str = "VaultArchive") -> dict[str, Any]:
-    # Generate a guarded OS-native format command plus confirmation token without running it.
+def build_format_plan(
+    drive_target: str,
+    filesystem: str = "exfat",
+    label: str = "VaultArchive",
+    protected_paths: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    # Generate a guarded Windows format command plus confirmation token without running it.
     if not drive_target.strip():
         return {"ok": False, "message": "Select a non-system target drive first."}
     norm = _normalize_drive_target(drive_target)
     if is_system_target(norm):
         return {"ok": False, "message": f"Blocked: {norm} is protected as a system volume."}
+    if platform.system().lower() != "windows":
+        return {"ok": False, "message": "Formatting from VaultPilot is available on Windows only. Use Disk Utility on macOS or GNOME Disks on Linux."}
+    for guarded in protected_paths:
+        if guarded.strip() and PureWindowsPath(guarded).drive.upper() == norm.upper():
+            return {"ok": False, "message": f"Blocked: {norm} holds a VaultPilot folder ({guarded}). Pick a different drive."}
     fs_clean = filesystem.strip().lower()
     if fs_clean not in {"ntfs", "exfat", "ext4", "apfs"}:
         return {"ok": False, "message": f"Unsupported filesystem choice: {filesystem}"}
     safe_label = "".join(ch for ch in label if ch.isalnum() or ch in ("_", "-"))[:16] or "VaultArchive"
-    sys_name = platform.system().lower()
-    if sys_name == "windows":
-        letter = norm[0].upper()
-        cmd = [
-            "powershell",
-            "-NoProfile",
-            "-Command",
-            f"Format-Volume -DriveLetter '{letter}' -FileSystem {fs_clean.upper()} -NewFileSystemLabel '{safe_label}' -Confirm:$false",
-        ]
-    elif sys_name == "darwin":
-        fs_arg = "ExFAT" if fs_clean == "exfat" else "APFS"
-        cmd = ["diskutil", "eraseDisk", fs_arg, safe_label, norm]
-    else:
-        tool = "mkfs.exfat" if fs_clean == "exfat" else "mkfs.ext4"
-        cmd = ["sudo", tool, "-n" if fs_clean == "exfat" else "-L", safe_label, norm]
+    letter = norm[0].upper()
+    cmd = [
+        "powershell",
+        "-NoProfile",
+        "-Command",
+        f"Format-Volume -DriveLetter '{letter}' -FileSystem {fs_clean.upper()} -NewFileSystemLabel '{safe_label}' -Confirm:$false",
+    ]
     return {
         "ok": True,
         "drive": norm,
@@ -178,7 +180,7 @@ def build_format_plan(drive_target: str, filesystem: str = "exfat", label: str =
         "label": safe_label,
         "cmd": cmd,
         "confirm_token": f"FORMAT {norm}",
-        "requires_admin": sys_name == "windows" and not is_admin(),
+        "requires_admin": not is_admin(),
     }
 
 
@@ -188,9 +190,10 @@ def execute_format_volume(
     label: str,
     confirm_token: str,
     confirmed: bool = False,
+    protected_paths: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     # Execute volume formatting strictly after double confirmation, token match, and admin check.
-    plan = build_format_plan(drive_target, filesystem=filesystem, label=label)
+    plan = build_format_plan(drive_target, filesystem=filesystem, label=label, protected_paths=protected_paths)
     if not plan.get("ok"):
         return plan
     if not confirmed or confirm_token.strip() != plan["confirm_token"]:
@@ -251,7 +254,7 @@ def mirror_archive_backup(
             [robocopy_bin, str(src), str(dst), "/E", "/FFT", "/COPY:DAT", "/DCOPY:DAT", "/R:3", "/W:2", "/MT:8"],
             capture_output=True,
             text=True,
-            timeout=14400,
+            timeout=None,
             check=False,
             env=build_tool_env(),
         )
@@ -264,7 +267,6 @@ def mirror_archive_backup(
                 if len(parts) >= 5 and parts[3].isdigit() and parts[4].isdigit():
                     copied = int(parts[3])
                     skipped = int(parts[4])
-                break
         if ok and copied == 0 and skipped == 0 and (res.returncode & 1):
             copied = 1
     elif rsync_bin:
@@ -272,7 +274,7 @@ def mirror_archive_backup(
             [rsync_bin, "-avh", "--itemize-changes", f"{src}/", f"{dst}/"],
             capture_output=True,
             text=True,
-            timeout=14400,
+            timeout=None,
             check=False,
             env=build_tool_env(),
         )

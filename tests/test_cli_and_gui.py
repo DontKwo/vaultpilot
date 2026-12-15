@@ -5,6 +5,8 @@ from unittest.mock import patch
 import urllib.error
 import urllib.request
 
+import pytest
+
 from vaultpilot.cli import main as cli_main
 from vaultpilot.config import AppConfig, save_config
 from vaultpilot.gui.server import run_self_test, start_local_server
@@ -58,7 +60,7 @@ def test_self_test_writes_report(tmp_path: Path) -> None:
     assert report["findings"] == []
 
 
-def test_cli_autopilot_one_command_and_supervisor_json(tmp_path: Path, capsys) -> None:
+def test_cli_autopilot_one_command_and_supervisor_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     cfg_path = tmp_path / "config.yaml"
     archive = tmp_path / "archive"
     archive.mkdir()

@@ -1,8 +1,10 @@
 """Immich Docker Compose setup, Tailscale/cloud server modes, health probe, and face lookup."""
 import json
 import logging
+import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 from typing import Any
 import urllib.request
@@ -193,6 +195,8 @@ volumes:
         env_path.write_text(_build_env_text(cloudflare_token), encoding="utf-8")
     elif cloudflare_token.strip():
         _upsert_env_token(env_path, cloudflare_token)
+    if not sys.platform.startswith("win"):
+        env_path.chmod(0o600)
     return {
         "compose_file": str(compose_path),
         "env_file": str(env_path),

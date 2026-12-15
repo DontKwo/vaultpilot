@@ -22,6 +22,14 @@ Official binaries are distributed exclusively from `DontKwo/vaultpilot` on GitHu
 
 VaultPilot is provided "AS IS" under the [MIT License](LICENSE), without warranty of any kind. Always keep independent backups before running batch metadata tools against family archives.
 
+## Scope
+
+VaultPilot reads a media folder you choose and writes `.xmp` and `.srt` files into it. It runs a web dashboard on `127.0.0.1` (random port) and, when you start it, an agent bridge on `127.0.0.1:8765`. It can install tools through winget, brew or apt and, on Windows, format a drive, both only after explicit confirmation. It stores settings, including an optional Cloudflare tunnel token, in plain text in `~/.vaultpilot/config.yaml`.
+
+In scope: any way for a web page, another device on the network, or a crafted media file to read your files, change settings, run installs or formats, or write outside the archive and work folders; any way a secret leaves through the dashboard API or the bridge; any way VaultPilot overwrites or deletes files it did not create.
+
+Out of scope: an attacker who already runs code as your user; the security of Ollama, Immich, Docker, Tailscale, FFmpeg and ExifTool themselves; unsigned-binary warnings.
+
 ## Reporting a Vulnerability
 
 Open a [Private Vulnerability Report](https://github.com/DontKwo/vaultpilot/security/advisories/new) on GitHub without disclosing exploit details publicly.

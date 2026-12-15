@@ -11,6 +11,7 @@ from vaultpilot.config import AppConfig, save_config
 from vaultpilot.db import ArchiveDatabase
 from vaultpilot.media_ops import run_stage0_audit, run_stage1_dates
 from vaultpilot.preflight import _whisper_install_cmd, build_install_plan, execute_install_step, recommend_models, run_auto_setup
+from vaultpilot.storage import mirror_archive_backup
 from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge
 
 
@@ -138,8 +139,6 @@ def test_supervisor_control_and_http_bridge_security(tmp_path: Path) -> None:
 
 
 def test_auto_setup_reports_action_required_and_redacted_mirror(tmp_path: Path) -> None:
-    from vaultpilot.storage import mirror_archive_backup
-
     cfg = AppConfig(archive_dir=str(tmp_path / "src"), work_dir=str(tmp_path / "work"), enable_whisper=False)
     mock_report = {
         "platform": "windows",

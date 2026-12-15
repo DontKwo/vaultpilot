@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sqlite3
 import threading
+import time
 from typing import Any, Iterator
 
 
@@ -16,8 +17,6 @@ def utc_now_iso() -> str:
 
 def wait_if_paused_or_stopped(db: "ArchiveDatabase", poll_sec: float = 0.5) -> bool:
     # Pause cleanly when paused flag is set; return True if stop_requested.
-    import time
-
     while True:
         ctrl = db.get_control()
         if ctrl.get("stop_requested"):
@@ -548,7 +547,9 @@ class ArchiveDatabase:
         media_type: str = "",
     ) -> list[dict[str, Any]]:
         # Execute crash-safe FTS5 search supporting natural tokens and optional year/type filters.
-        tokens = re.findall(r"[0-9A-Za-z_]+", query)
+        tokens = re.findall(r"\w+", query)
+        if query.strip() and not tokens:
+            return []
         clauses: list[str] = []
         if tokens:
             clauses.append(" AND ".join(f'"{tok}"' for tok in tokens))

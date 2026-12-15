@@ -1,21 +1,72 @@
 """Desktop PyWebView JS bridge and shared non-blocking application controller for VaultPilot."""
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from collections.abc import Callable
 from dataclasses import asdict
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-import platform
-import subprocess
-import threading
-from typing import Any, Callable
+from typing import Any
 
 import webview
 
-from vaultpilot.config import apply_config_updates, load_config, load_prompts, reset_prompts, save_config, save_prompts
+from vaultpilot.config import (
+    AppConfig,
+    apply_config_updates,
+    default_config_path,
+    load_config,
+    load_prompts,
+    reset_prompts,
+    save_config,
+    save_prompts,
+    unreadable_copy_path,
+)
 from vaultpilot.db import ArchiveDatabase
-from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, probe_immich_health, start_immich_stack
+from vaultpilot.immich import (
+    enable_tailscale_serve,
+    generate_immich_files,
+    get_tailscale_status,
+    probe_immich_health,
+    start_immich_stack,
+)
 from vaultpilot.orchestrator import run_autopilot, run_diff_sync, run_full_pipeline
-from vaultpilot.preflight import apply_recommended_models, execute_install_step, inspect_tools, run_auto_setup
-from vaultpilot.storage import build_format_plan, evaluate_drive_health, execute_format_volume, mirror_archive_backup
-from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge
+from vaultpilot.preflight import (
+    apply_recommended_models,
+    execute_install_step,
+    inspect_tools,
+    run_auto_setup,
+)
+from vaultpilot.storage import (
+    build_format_plan,
+    evaluate_drive_health,
+    execute_format_volume,
+    mirror_archive_backup,
+)
+from vaultpilot.supervisor import (
+    apply_control_action,
+    get_sanitized_status,
+    start_supervisor_bridge,
+)
+
+_PROBE_TTL_SEC = 15.0
+_SECRET_FIELDS = ("cloudflare_tunnel_token", "immich_pg_dsn")
+
+
+def _public_config(cfg: AppConfig) -> dict[str, Any]:
+    # Return config for the UI with secret values blanked and a <name>_set flag for each.
+    config_dict = asdict(cfg)
+    for secret_key in _SECRET_FIELDS:
+        config_dict[f"{secret_key}_set"] = bool(config_dict.get(secret_key))
+        config_dict[secret_key] = ""
+    return config_dict
+
+
+def _is_loopback_url(url: str) -> bool:
+    # Report whether a URL points at this machine.
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host in {"localhost", "127.0.0.1", "::1"}
 
 
 class VaultPilotApi:
@@ -30,6 +81,60 @@ class VaultPilotApi:
         self._last_job_result: dict[str, Any] = {}
         self._bridge_server: ThreadingHTTPServer | None = None
         self._bridge_url: str = ""
+        self._probe_lock = threading.Lock()
+        self._probe_cache: dict[str, Any] = {}
+        self._probe_key: tuple[str, ...] = ()
+        self._probe_at: float = 0.0
+        self._probe_thread: threading.Thread | None = None
+
+    def _inspect_cfg_tools(self, cfg: AppConfig) -> dict[str, Any]:
+        # Run tool, Ollama, Docker, and GPU preflight for cfg.
+        return inspect_tools(
+            source_mode=cfg.source_mode,
+            include_whisper=cfg.enable_whisper,
+            include_tailscale=cfg.immich_access_mode == "tailscale",
+            ollama_url=cfg.ollama_url,
+            target_vlm=cfg.vlm_model,
+        )
+
+    def _run_probe(self, cfg: AppConfig) -> dict[str, Any]:
+        # Collect slow environment facts: tools, Ollama, Docker, Tailscale, Immich health.
+        return {
+            "preflight": self._inspect_cfg_tools(cfg),
+            "tailscale": get_tailscale_status(),
+            "immich_healthy": probe_immich_health("http://127.0.0.1:2283", timeout_sec=0.4),
+        }
+
+    def _publish_probe(self, probe_data: dict[str, Any], key: tuple[str, ...]) -> dict[str, Any]:
+        # Publish environment snapshot under _probe_lock and return a shallow copy.
+        with self._probe_lock:
+            self._probe_cache = probe_data
+            self._probe_key = key
+            self._probe_at = time.monotonic()
+            return dict(probe_data)
+
+    def _store_probe(self, cfg: AppConfig, key: tuple[str, ...]) -> None:
+        # Run the probe outside the lock, then publish it.
+        self._publish_probe(self._run_probe(cfg), key)
+
+    def _invalidate_probe(self) -> None:
+        # Drop cached environment facts so the next get_state probes again.
+        with self._probe_lock:
+            self._probe_cache = {}
+
+    def _environment(self, cfg: AppConfig) -> dict[str, Any]:
+        # Return cached environment facts; probe outside lock when empty, refresh in a thread when stale.
+        key = (cfg.source_mode, str(cfg.enable_whisper), cfg.immich_access_mode, cfg.ollama_url, cfg.vlm_model)
+        with self._probe_lock:
+            if self._probe_cache and key == self._probe_key:
+                snapshot = dict(self._probe_cache)
+                stale = time.monotonic() - self._probe_at > _PROBE_TTL_SEC
+                busy = self._probe_thread is not None and self._probe_thread.is_alive()
+                if stale and not busy:
+                    self._probe_thread = threading.Thread(target=self._store_probe, args=(cfg, key), daemon=True)
+                    self._probe_thread.start()
+                return snapshot
+        return self._publish_probe(self._run_probe(cfg), key)
 
     def _append_log(self, channel: str, line: str) -> None:
         with self._lock:
@@ -52,13 +157,15 @@ class VaultPilotApi:
                 with self._lock:
                     self._last_job_result = {"channel": channel, **res}
                 self._append_log(channel, f"Completed ({channel}).")
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 with self._lock:
                     self._last_job_result = {"channel": channel, "ok": False, "message": str(exc)}
                 self._append_log(channel, f"Stopped with error: {exc}")
             finally:
                 with self._lock:
                     self._active_job = ""
+                    self._worker = None
+                self._invalidate_probe()
 
         worker = threading.Thread(target=_runner, daemon=True)
         with self._lock:
@@ -69,18 +176,12 @@ class VaultPilotApi:
     def get_state(self) -> dict[str, Any]:
         # Return configuration, prompts, preflight, Immich/Tailscale health, logs, and recovery status.
         cfg = load_config(self._config_path)
-        preflight = inspect_tools(
-            source_mode=cfg.source_mode,
-            include_whisper=cfg.enable_whisper,
-            include_tailscale=cfg.immich_access_mode == "tailscale",
-            ollama_url=cfg.ollama_url,
-            target_vlm=cfg.vlm_model,
-        )
+        cfg_target = self._config_path or default_config_path()
+        unreadable = unreadable_copy_path(cfg_target)
+        env = self._environment(cfg)
         prompts = load_prompts(cfg)
         telemetry = get_sanitized_status(cfg)
         facets = ArchiveDatabase(cfg.resolved_work_dir()).get_search_facets()
-        tailscale = get_tailscale_status()
-        immich_healthy = probe_immich_health("http://127.0.0.1:2283", timeout_sec=0.4)
         with self._lock:
             logs_snap = {k: list(v[-80:]) for k, v in self._logs.items()}
             running = self._worker is not None and self._worker.is_alive()
@@ -89,13 +190,15 @@ class VaultPilotApi:
             bridge_url = self._bridge_url
         crash_recovery = (not running) and telemetry.get("stage", "idle") not in {"idle"}
         return {
-            "config": asdict(cfg),
-            "preflight": preflight,
+            "config": _public_config(cfg),
+            "ai_endpoint_local": _is_loopback_url(cfg.ollama_url),
+            "config_warning": str(unreadable) if unreadable.is_file() else "",
+            "preflight": env["preflight"],
             "prompts": prompts,
             "telemetry": telemetry,
             "facets": facets,
-            "tailscale": tailscale,
-            "immich_healthy": immich_healthy,
+            "tailscale": env["tailscale"],
+            "immich_healthy": env["immich_healthy"],
             "bridge_url": bridge_url,
             "running": running,
             "active_job": active_job,
@@ -108,16 +211,17 @@ class VaultPilotApi:
     def save_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
         # Validate and persist user configuration changes to YAML.
         cfg = load_config(self._config_path)
-        apply_config_updates(cfg, payload)
+        updates = {setting_key: setting_val for setting_key, setting_val in payload.items() if not (setting_key in _SECRET_FIELDS and not str(setting_val).strip())}
+        apply_config_updates(cfg, updates)
         saved_to = save_config(cfg, self._config_path)
-        return {"ok": True, "config_path": str(saved_to), "config": asdict(cfg)}
+        return {"ok": True, "config_path": str(saved_to), "config": _public_config(cfg)}
 
     def apply_hardware_defaults(self) -> dict[str, Any]:
         # Apply VRAM-matched Ollama and Whisper model recommendations onto saved config.
         cfg = load_config(self._config_path)
         apply_recommended_models(cfg)
         save_config(cfg, self._config_path)
-        return {"ok": True, "config": asdict(cfg)}
+        return {"ok": True, "config": _public_config(cfg)}
 
     def browse_folder(self, initial_dir: str = "") -> dict[str, Any]:
         # Open native folder picker inside PyWebView, falling back cleanly in headless browsers.
@@ -144,30 +248,30 @@ class VaultPilotApi:
 
     def install_tool(self, tool_name: str, confirmed_system: bool = False) -> dict[str, Any]:
         # Execute a preflight dependency install step in a background thread so UI stays responsive.
-        cfg = load_config(self._config_path)
-        info = inspect_tools(
-            source_mode=cfg.source_mode,
-            include_whisper=cfg.enable_whisper,
-            include_tailscale=cfg.immich_access_mode == "tailscale",
-            ollama_url=cfg.ollama_url,
-            target_vlm=cfg.vlm_model,
-        )
-        for step in info["install_plan"]:
-            if step["tool"] == tool_name:
-                if step.get("requires_confirm") and not confirmed_system:
-                    return {"ok": False, "message": "Enable system-level installs checkbox first."}
+        try:
+            cfg = load_config(self._config_path)
+            info = self._inspect_cfg_tools(cfg)
+            for step in info["install_plan"]:
+                if step["tool"] == tool_name:
+                    if step.get("requires_confirm") and not confirmed_system:
+                        return {"ok": False, "message": "Enable system-level installs checkbox first."}
 
-                def _run() -> dict[str, Any]:
-                    self._append_log("setup", f"Installing {step['label']}...")
-                    return execute_install_step(step, confirmed=confirmed_system)
+                    def _run(selected_step: dict[str, Any] = step) -> dict[str, Any]:
+                        self._append_log("setup", f"Installing {selected_step['label']}...")
+                        return execute_install_step(selected_step, confirmed=confirmed_system)
 
-                return self._launch_worker("setup", _run)
-        return {"ok": False, "message": f"No pending install step for {tool_name}"}
+                    return self._launch_worker("setup", _run)
+            return {"ok": False, "message": f"No pending install step for {tool_name}"}
+        finally:
+            self._invalidate_probe()
 
     def auto_setup_all(self, confirmed_system: bool = False) -> dict[str, Any]:
         # Synchronous helper preserved for CLI/direct Python verification.
-        cfg = load_config(self._config_path)
-        return run_auto_setup(cfg, confirmed_system=confirmed_system, on_progress=lambda m: self._append_log("setup", m))
+        try:
+            cfg = load_config(self._config_path)
+            return run_auto_setup(cfg, confirmed_system=confirmed_system, on_progress=lambda m: self._append_log("setup", m))
+        finally:
+            self._invalidate_probe()
 
     def start_auto_setup(self, confirmed_system: bool = False) -> dict[str, Any]:
         # Run full tool installation and model downloads in a background worker thread.
@@ -206,32 +310,38 @@ class VaultPilotApi:
 
     def setup_immich(self, start_now: bool = False) -> dict[str, Any]:
         # Generate Immich compose immediately or start containers asynchronously without UI freeze.
-        cfg = load_config(self._config_path)
-        if not cfg.archive_dir:
-            return {"ok": False, "message": "Set archive folder path first."}
-        preflight = inspect_tools(source_mode=cfg.source_mode, include_whisper=False)
-        use_nvidia = "NVIDIA" in str(preflight.get("gpu_name", "")).upper()
-        files = generate_immich_files(
-            cfg.resolved_immich_dir(),
-            Path(cfg.archive_dir),
-            use_nvidia=None if use_nvidia else False,
-            access_mode=cfg.immich_access_mode,
-            domain=cfg.immich_domain,
-            cloudflare_token=cfg.cloudflare_tunnel_token,
-        )
-        if not start_now:
-            return {"ok": True, "files": files}
+        try:
+            cfg = load_config(self._config_path)
+            if not cfg.archive_dir:
+                return {"ok": False, "message": "Set archive folder path first."}
+            preflight = inspect_tools(source_mode=cfg.source_mode, include_whisper=False)
+            use_nvidia = "NVIDIA" in str(preflight.get("gpu_name", "")).upper()
+            files = generate_immich_files(
+                cfg.resolved_immich_dir(),
+                Path(cfg.archive_dir),
+                use_nvidia=None if use_nvidia else False,
+                access_mode=cfg.immich_access_mode,
+                domain=cfg.immich_domain,
+                cloudflare_token=cfg.cloudflare_tunnel_token,
+            )
+            if not start_now:
+                return {"ok": True, "files": files}
 
-        def _start() -> dict[str, Any]:
-            self._append_log("storage", "Starting Immich Docker containers (:ro archive mount)...")
-            stack = start_immich_stack(cfg.resolved_immich_dir())
-            return {"ok": bool(stack.get("ok")), "files": files, "stack": stack}
+            def _start() -> dict[str, Any]:
+                self._append_log("storage", "Starting Immich Docker containers (:ro archive mount)...")
+                stack = start_immich_stack(cfg.resolved_immich_dir())
+                return {"ok": bool(stack.get("ok")), "files": files, "stack": stack}
 
-        return self._launch_worker("storage", _start)
+            return self._launch_worker("storage", _start)
+        finally:
+            self._invalidate_probe()
 
     def enable_tailscale(self) -> dict[str, Any]:
         # Publish local Immich instance over encrypted Tailscale Serve HTTPS URL.
-        return enable_tailscale_serve(2283)
+        try:
+            return enable_tailscale_serve(2283)
+        finally:
+            self._invalidate_probe()
 
     def inspect_storage(self, path_str: str = "") -> dict[str, Any]:
         # Return mounted volumes, filesystem types, free space, and Immich/media drive health warnings.
@@ -248,9 +358,11 @@ class VaultPilotApi:
         execute: bool = False,
     ) -> dict[str, Any]:
         # Return guarded format preview or execute formatting strictly upon exact confirmation token.
+        cfg = load_config(self._config_path)
+        protected = (cfg.archive_dir, str(cfg.resolved_work_dir()), cfg.backup_dir, str(cfg.resolved_immich_dir()))
         if not execute:
-            return build_format_plan(drive_target, filesystem=filesystem, label=label)
-        return execute_format_volume(drive_target, filesystem, label, confirm_token, confirmed=True)
+            return build_format_plan(drive_target, filesystem=filesystem, label=label, protected_paths=protected)
+        return execute_format_volume(drive_target, filesystem, label, confirm_token, confirmed=True, protected_paths=protected)
 
     def mirror_backup(self, backup_dir: str, verify_hashes: bool = False) -> dict[str, Any]:
         # Mirror enriched archive cleanly to backup drive inside non-blocking worker thread.
@@ -334,10 +446,9 @@ class VaultPilotApi:
         target = (root / rel_path).resolve()
         if not target.is_relative_to(root) or not target.exists():
             return {"ok": False, "message": "File is missing from archive."}
-        sys_name = platform.system().lower()
-        if sys_name == "windows":
+        if sys.platform.startswith("win"):
             subprocess.Popen(["explorer", "/select,", str(target)])
-        elif sys_name == "darwin":
+        elif sys.platform == "darwin":
             subprocess.Popen(["open", "-R", str(target)])
         else:
             subprocess.Popen(["xdg-open", str(target.parent)])

@@ -2,13 +2,20 @@
 import importlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 from unittest.mock import patch
 import pytest
 
 from vaultpilot.config import AppConfig, save_config
 from vaultpilot.db import ArchiveDatabase
 from vaultpilot.gui.server import start_local_server
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+NODE_ID = "tests/test_ui_playwright.py::test_playwright_exercises_every_control"
 
 
 def _record_interaction(
@@ -23,10 +30,45 @@ def _record_interaction(
             "input_kind": input_kind,
             "trusted": True,
             "control_state": "enabled",
+            "test_node_id": NODE_ID,
             "sequence_number": seq,
+            "screen_state_id": "default",
         }
     )
     return seq + 1
+
+
+def _find_toolchain_root() -> Path | None:
+    """Locate the ai-dev-tools checkout used to compute manifest source hashes."""
+    for cand in (os.environ.get("ADT_ROOT", ""), str(Path.home() / "projects" / "ai-dev-tools")):
+        if cand and (Path(cand) / "scripts" / "ui_engine.py").exists():
+            return Path(cand)
+    return None
+
+
+def _attach_source_hashes(interactions: list[dict[str, object]]) -> None:
+    """Add manifest source_hash to each interaction when the toolchain is available."""
+    root = _find_toolchain_root()
+    if root is None:
+        return
+    sys.path.insert(0, str(root))
+    try:
+        ui_config = importlib.import_module("scripts.ui_config")
+        ui_engine = importlib.import_module("scripts.ui_engine")
+        manifest = ui_engine.build_manifest(REPO_ROOT, ui_config.load_ui_config(REPO_ROOT))
+    finally:
+        sys.path.remove(str(root))
+    hash_by_id = {c.id: c.source_hash for c in manifest.controls}
+    for entry in interactions:
+        digest = hash_by_id.get(str(entry["control_id"]))
+        if digest:
+            entry["source_hash"] = digest
+
+
+def _head_commit() -> str:
+    """Return the current git HEAD sha or HEAD when unavailable."""
+    proc = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(REPO_ROOT), capture_output=True, text=True, check=False)
+    return proc.stdout.strip() or "HEAD"
 
 
 @pytest.mark.ui_full
@@ -73,6 +115,7 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
             errors: list[str] = []
             page.on("pageerror", lambda err: errors.append(str(err)))
             page.on("popup", lambda popup: popup.close())
+            page.on("dialog", lambda dialog: dialog.accept())
             page.goto(url, wait_until="networkidle")
             page.wait_for_function("Boolean(window.VAULTPILOT && window.VAULTPILOT.ready)")
 
@@ -280,9 +323,14 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
             assert overflow is False
             assert errors == []
 
+            page.click('[data-testid="theme.toggle"]')
+            seq = _record_interaction(interactions, "theme.toggle", "mouse", seq)
+
+            _attach_source_hashes(interactions)
             evidence = {
                 "run_id": "playwright_e2e_vaultpilot",
                 "framework": "web",
+                "commit": _head_commit(),
                 "interactions": interactions,
                 "cases": [{"name": "all_6_tabs_controls_and_mobile", "status": "passed"}],
                 "layout_findings": [],
