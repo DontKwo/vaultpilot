@@ -1,11 +1,13 @@
 """Configuration and prompt schema management for VaultPilot."""
 from dataclasses import asdict, dataclass
-import os
 from pathlib import Path
 import shutil
 import sys
+import threading
 from typing import Any
 import yaml
+
+_CONFIG_IO_LOCK = threading.Lock()
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are a precise family archive cataloger. Describe only what is directly visible "
@@ -91,18 +93,31 @@ def unreadable_copy_path(target: Path) -> Path:
     return target.with_name(f"{target.name}.unreadable")
 
 
+def _atomic_write_yaml(target: Path, payload: dict[str, Any], allow_unicode: bool = False) -> Path:
+    # Write YAML atomically under _CONFIG_IO_LOCK with owner-only POSIX mode.
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_file = target.with_suffix(".yaml.tmp")
+    with _CONFIG_IO_LOCK:
+        tmp_file.write_text(yaml.safe_dump(payload, sort_keys=False, allow_unicode=allow_unicode), encoding="utf-8")
+        tmp_file.replace(target)
+        if not sys.platform.startswith("win"):
+            target.chmod(0o600)
+    return target
+
+
 def load_config(path: Path | None = None) -> AppConfig:
     # Load YAML config into AppConfig, filling defaults safely for omitted or malformed entries.
     target = path or default_config_path()
-    if not target.is_file():
-        return AppConfig()
-    try:
-        raw = yaml.safe_load(target.read_text(encoding="utf-8"))
-    except yaml.YAMLError:
-        keep = unreadable_copy_path(target)
-        if not keep.exists():
-            shutil.copy2(target, keep)
-        return AppConfig()
+    with _CONFIG_IO_LOCK:
+        if not target.is_file():
+            return AppConfig()
+        try:
+            raw = yaml.safe_load(target.read_text(encoding="utf-8"))
+        except yaml.YAMLError:
+            keep = unreadable_copy_path(target)
+            if not keep.exists():
+                shutil.copy2(target, keep)
+            return AppConfig()
     if not isinstance(raw, dict):
         return AppConfig()
     valid_keys = set(asdict(AppConfig()).keys())
@@ -138,13 +153,7 @@ def apply_config_updates(cfg: AppConfig, updates: dict[str, Any]) -> AppConfig:
 def save_config(cfg: AppConfig, path: Path | None = None) -> Path:
     # Persist AppConfig atomically to YAML file.
     target = path or default_config_path()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_file = target.with_suffix(".yaml.tmp")
-    tmp_file.write_text(yaml.safe_dump(asdict(cfg), sort_keys=False), encoding="utf-8")
-    tmp_file.replace(target)
-    if not sys.platform.startswith("win"):
-        target.chmod(0o600)
-    return target
+    return _atomic_write_yaml(target, asdict(cfg))
 
 
 def validate_prompts(system_prompt: str, user_prompt: str) -> list[str]:
@@ -166,7 +175,8 @@ def load_prompts(cfg: AppConfig) -> dict[str, str]:
         save_prompts(cfg, data["system_prompt"], data["user_prompt"], version="1")
         return data
     try:
-        raw = yaml.safe_load(target.read_text(encoding="utf-8"))
+        with _CONFIG_IO_LOCK:
+            raw = yaml.safe_load(target.read_text(encoding="utf-8"))
     except yaml.YAMLError:
         raw = {}
     if not isinstance(raw, dict):
@@ -184,14 +194,8 @@ def save_prompts(cfg: AppConfig, system_prompt: str, user_prompt: str, version: 
     if errors:
         raise ValueError("; ".join(errors))
     target = cfg.resolved_prompts_file()
-    target.parent.mkdir(parents=True, exist_ok=True)
     payload = {"version": version, "system_prompt": system_prompt, "user_prompt": user_prompt}
-    tmp_file = target.with_suffix(".yaml.tmp")
-    tmp_file.write_text(yaml.safe_dump(payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    tmp_file.replace(target)
-    if not sys.platform.startswith("win"):
-        target.chmod(0o600)
-    return target
+    return _atomic_write_yaml(target, payload, allow_unicode=True)
 
 
 def reset_prompts(cfg: AppConfig) -> dict[str, str]:

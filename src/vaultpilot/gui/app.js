@@ -551,16 +551,26 @@
       await pollLogs();
     });
 
-    byId("setup.save_config").addEventListener("click", async () => {
+    async function withConfigLock(actionFn) {
+      const btns = [byId("setup.save_config"), byId("setup.apply_recommended")];
+      btns.forEach((btn) => { if (btn) { btn.disabled = true; } });
+      try {
+        await actionFn();
+      } finally {
+        btns.forEach((btn) => { if (btn) { btn.disabled = false; } });
+      }
+    }
+
+    byId("setup.save_config").addEventListener("click", () => withConfigLock(async () => {
       const res = await callApi("save_settings", [gatherSettingsPayload(false)]);
       showBanner(res.ok ? "Settings saved." : (res.message || "Failed to save settings."), !res.ok);
       await refreshState();
-    });
-    byId("setup.apply_recommended").addEventListener("click", async () => {
+    }));
+    byId("setup.apply_recommended").addEventListener("click", () => withConfigLock(async () => {
       const res = await callApi("apply_hardware_defaults", []);
       showBanner(res.ok ? `Applied GPU recommendations: ${res.config.vlm_model} + ${res.config.whisper_model}.` : "Failed to apply.", !res.ok);
       await refreshState();
-    });
+    }));
     byId("setup.refresh_preflight").addEventListener("click", refreshState);
     byId("setup.auto_setup").addEventListener("click", async () => {
       await callApi("save_settings", [gatherSettingsPayload(false)]);
