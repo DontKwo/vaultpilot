@@ -2,235 +2,193 @@ name: CI & Release
 
 on:
   push:
-    branches:
-      - main
-    tags:
-      - "v*"
+    branches: [main]
+    tags: ["v*"]
   pull_request:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint-and-test:
+  lint:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout VaultPilot
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-
-      - name: Clone ai-dev-tools
-        shell: bash
+      - name: Clone ai-dev-tools at a pinned commit
         run: |
-          git clone --no-checkout https://github.com/DontKwo/ai-dev-tools.git "${{ runner.temp }}/_aitools"
-          git -C "${{ runner.temp }}/_aitools" checkout ec16ecaabe532d93129e2e6332d7e21089b81e34
-
-      - name: Install Python Dependencies
-        run: uv sync --dev
-
-      - name: Run Strict Linter and Link Check
-        shell: bash
+          git clone https://github.com/DontKwo/ai-dev-tools.git "${{ runner.temp }}/_aitools"
+          git -C "${{ runner.temp }}/_aitools" checkout a783f20d82bc1e4a3b52aee911af5582318b66fd
+      - name: Install dependencies
+        run: uv sync --dev --locked
+      - name: Strict linter and link check
         run: |
           if ! uv run --no-project python "${{ runner.temp }}/_aitools/scripts/ai_linter.py" . --level strict --full --no-cache; then
             cat "${{ runner.temp }}/_aitools/scripts"/lint_report_*.txt || true
             exit 1
           fi
           uv run --no-project python "${{ runner.temp }}/_aitools/scripts/link_checker.py" .
-
-      - name: Run Unit Test Suite
+      - name: Tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           PYTHONPATH: src
-        run: uv run pytest -q
-
-      - name: Resolve Next SemVer Release Version
-        id: ver
-        shell: python
         run: |
-          import os, pathlib, re, subprocess
-          subprocess.run(["git", "fetch", "--tags", "--force"], check=False)
-          raw_tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
-          semvers = []
-          for t in raw_tags:
-              m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", t.strip())
-              if m:
-                  semvers.append(tuple(int(x) for x in m.groups()))
-          pyproj = pathlib.Path("pyproject.toml").read_text(encoding="utf-8")
-          pm = re.search(r'^version\s*=\s*"(\d+)\.(\d+)\.(\d+)"', pyproj, re.M)
-          py_ver = tuple(int(x) for x in pm.groups()) if pm else (0, 1, 0)
-          base = max([py_ver, *semvers])
-          next_ver = (base[0], base[1], base[2] + 1) if f"v{base[0]}.{base[1]}.{base[2]}" in raw_tags else base
-          ver_str = f"{next_ver[0]}.{next_ver[1]}.{next_ver[2]}"
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-              f.write(f"version={ver_str}\ntag=v{ver_str}\n")
-    outputs:
-      version: ${{ steps.ver.outputs.version }}
-      tag: ${{ steps.ver.outputs.tag }}
+          pkg="v$(uv run python -c 'import vaultpilot; print(vaultpilot.__version__)')"
+          test "$pkg" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match package version $pkg"; exit 1; }
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: uv sync --dev --locked
+      - name: Unit tests
+        env:
+          PYTHONPATH: src
+        run: uv run pytest -q --cov=vaultpilot --cov-report=term-missing
+      - name: Install Playwright browser
+        run: uv run python -m playwright install --with-deps chromium
+      - name: Full UI test
+        env:
+          PYTHONPATH: src
+        run: uv run pytest -q -m ui_full
 
   build-windows:
-    needs: lint-and-test
+    needs: [lint, test]
     runs-on: windows-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-
-      - name: Install Dependencies
-        run: uv sync --dev
-
-      - name: Build and Self-Test Windows Binary
+      - name: Install dependencies
+        run: uv sync --dev --locked
+      - name: Build
+        run: uv run python scripts/build_executable.py
+      - name: Self-test frozen build
+        shell: pwsh
         run: |
-          uv run python scripts/build_executable.py
-          .\dist\VaultPilot.exe --self-test
-          .\dist\VaultPilot.exe --screenshot build/win_check.png
-          mkdir -Force release-assets | Out-Null
-          Copy-Item dist\VaultPilot.exe release-assets\VaultPilot-Windows.exe
-
-      - name: Upload Windows Artifact
-        uses: actions/upload-artifact@v4
+          $p = Start-Process -FilePath dist\VaultPilot\VaultPilot.exe -ArgumentList "--self-test" -Wait -PassThru
+          if (Test-Path selftest_result.json) { Get-Content selftest_result.json }
+          if ($p.ExitCode -ne 0) { exit 1 }
+          $r = Get-Content selftest_result.json -Raw | ConvertFrom-Json
+          if (-not $r.whisper_importable) { Write-Error "faster-whisper is not importable in the frozen build"; exit 1 }
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          Compress-Archive -Path dist\VaultPilot -DestinationPath release-assets\VaultPilot-Windows.zip
+      - uses: actions/upload-artifact@v4
         with:
           name: windows-package
-          path: release-assets/VaultPilot-Windows.exe
+          path: release-assets/VaultPilot-Windows.zip
 
   build-macos:
-    needs: lint-and-test
+    needs: [lint, test]
     runs-on: macos-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-
-      - name: Install Dependencies
-        run: uv sync --dev
-
-      - name: Build macOS App and DMG
+      - name: Install dependencies
+        run: uv sync --dev --locked
+      - name: Build, self-test and package
         run: |
           uv run python scripts/build_executable.py
           ./dist/VaultPilot.app/Contents/MacOS/VaultPilot --self-test
+          python3 -c "import json; r = json.load(open('selftest_result.json')); print(r); assert r['whisper_importable']"
           mkdir -p release-assets
           hdiutil create -volname "VaultPilot" -srcfolder dist/VaultPilot.app -ov -format UDZO release-assets/VaultPilot-macOS.dmg
-
-      - name: Upload macOS Artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: macos-package
           path: release-assets/VaultPilot-macOS.dmg
 
   build-linux:
-    needs: lint-and-test
+    needs: [lint, test]
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-
-      - name: Install Linux WebKit Dependencies
+      - name: Install GTK WebKit and PyGObject build packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb
-
-      - name: Install Dependencies
-        run: uv sync --dev
-
-      - name: Build Linux Binary and Package
+          sudo apt-get install -y gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libgirepository-2.0-dev libcairo2-dev pkg-config python3-dev xvfb
+      - name: Install dependencies
         run: |
-          uv run python scripts/build_executable.py
+          uv sync --dev --locked
+          uv pip install "pygobject>=3.50"
+      - name: Build, self-test and package
+        run: |
+          uv run --no-sync python scripts/build_executable.py
           xvfb-run -a ./dist/VaultPilot/VaultPilot --self-test
+          python3 -c "import json; r = json.load(open('selftest_result.json')); print(r); assert r['whisper_importable']; assert r['webview_backend'] in ('gtk', 'browser')"
+          python3 -c "import json; r = json.load(open('selftest_result.json')); print('::notice::Linux window backend: ' + r['webview_backend'])"
           mkdir -p release-assets
           tar -czf release-assets/VaultPilot-Linux.tar.gz -C dist VaultPilot
-
-      - name: Upload Linux Artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: linux-package
           path: release-assets/VaultPilot-Linux.tar.gz
 
   release:
-    needs: [lint-and-test, build-windows, build-macos, build-linux]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [build-windows, build-macos, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
     permissions:
       contents: write
-    runs-on: ubuntu-latest
+      id-token: write
+      attestations: write
     steps:
-      - name: Download Release Artifacts
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: artifacts
-
-      - name: Collect Release Assets
+          path: dist
+          merge-multiple: true
+      - name: Release notes from CHANGELOG
         run: |
-          mkdir -p dist-release
-          cp artifacts/windows-package/VaultPilot-Windows.exe dist-release/
-          cp artifacts/macos-package/VaultPilot-macOS.dmg dist-release/
-          cp artifacts/linux-package/VaultPilot-Linux.tar.gz dist-release/
-
+          ver="${GITHUB_REF_NAME#v}"
+          awk -v ver="$ver" 'index($0, "## [" ver "]") == 1 {on = 1; next} /^## \[/ {on = 0} on' docs/CHANGELOG.md > release-notes.md
+          test -s release-notes.md
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: dist/VaultPilot-sbom.spdx.json
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "dist/*"
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.lint-and-test.outputs.tag }}
-          name: VaultPilot ${{ needs.lint-and-test.outputs.tag }}
+          tag_name: ${{ github.ref_name }}
+          name: VaultPilot ${{ github.ref_name }}
+          body_path: release-notes.md
           prerelease: false
-          make_latest: "true"
-          generate_release_notes: true
-          files: |
-            dist-release/VaultPilot-Windows.exe
-            dist-release/VaultPilot-macOS.dmg
-            dist-release/VaultPilot-Linux.tar.gz
-
-  update-screenshots:
-    name: Refresh App Screenshots
-    needs: lint-and-test
-    if: (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]')) || github.event_name == 'workflow_dispatch'
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - name: Setup uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install Dependencies
-        run: |
-          uv sync --dev
-          uv run python -m playwright install --with-deps chromium
-
-      - name: Capture Screenshot and Commit if Changed
-        env:
-          PYTHONPATH: src
-        run: |
-          uv run python main.py --screenshot assets/screenshots/01_main.png
-          if [ -n "$(git status --porcelain assets/screenshots)" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add assets/screenshots
-            git commit -m "chore(screenshots): refresh app screenshots [skip ci]"
-            git pull --rebase origin main || true
-            git push origin HEAD:main
-          fi
+          make_latest: true
+          files: dist/*

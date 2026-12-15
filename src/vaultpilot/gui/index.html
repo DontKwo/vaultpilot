@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>VaultPilot | 1-Click Local Media AI Orchestrator</title>
+  <title>VaultPilot</title>
+  <link rel="icon" type="image/png" href="logo.png" />
   <link rel="stylesheet" href="theme.css" />
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -14,24 +15,25 @@
         <img src="logo.png" alt="VaultPilot logo" class="brand-logo" />
         <div>
           <h1>VaultPilot</h1>
-          <p class="subtitle">1-Click Private Media Archive · Immich + Tailscale + Ollama + Whisper</p>
+          <p class="subtitle">Captions, transcripts and search for a local photo and video archive</p>
         </div>
       </div>
       <div class="topbar-badges">
         <span id="badge-gpu" class="pill">GPU: Checking...</span>
         <span id="badge-ollama" class="pill">Ollama: Checking...</span>
         <span id="badge-immich" class="pill">Immich: Stopped</span>
-        <span id="badge-privacy" class="pill pill-safe">Runtime: 100% Offline</span>
+        <span id="badge-privacy" class="pill pill-safe">AI: on this machine</span>
+        <button type="button" id="theme.toggle" class="btn btn-secondary" data-testid="theme.toggle" aria-label="Switch color theme">Theme: system</button>
       </div>
     </header>
 
     <nav class="tab-bar" role="tablist" aria-label="VaultPilot sections">
-      <button type="button" id="tabs.autopilot" class="tab-btn active" role="tab" aria-selected="true" data-tab="autopilot" data-testid="tabs.autopilot">0. 1-Click Autopilot</button>
-      <button type="button" id="tabs.setup" class="tab-btn" role="tab" aria-selected="false" data-tab="setup" data-testid="tabs.setup">1. Setup &amp; Models</button>
-      <button type="button" id="tabs.pipeline" class="tab-btn" role="tab" aria-selected="false" data-tab="pipeline" data-testid="tabs.pipeline">2. Pipeline</button>
-      <button type="button" id="tabs.immich" class="tab-btn" role="tab" aria-selected="false" data-tab="immich" data-testid="tabs.immich">3. Server &amp; Drives</button>
-      <button type="button" id="tabs.search" class="tab-btn" role="tab" aria-selected="false" data-tab="search" data-testid="tabs.search">4. Search</button>
-      <button type="button" id="tabs.supervisor" class="tab-btn" role="tab" aria-selected="false" data-tab="supervisor" data-testid="tabs.supervisor">5. Cloud AI Bridge</button>
+      <button type="button" id="tabs.autopilot" class="tab-btn active" role="tab" aria-selected="true" data-tab="autopilot" data-testid="tabs.autopilot">1. Autopilot</button>
+      <button type="button" id="tabs.setup" class="tab-btn" role="tab" aria-selected="false" data-tab="setup" data-testid="tabs.setup">2. Setup</button>
+      <button type="button" id="tabs.pipeline" class="tab-btn" role="tab" aria-selected="false" data-tab="pipeline" data-testid="tabs.pipeline">3. Pipeline</button>
+      <button type="button" id="tabs.immich" class="tab-btn" role="tab" aria-selected="false" data-tab="immich" data-testid="tabs.immich">4. Immich &amp; Drives</button>
+      <button type="button" id="tabs.search" class="tab-btn" role="tab" aria-selected="false" data-tab="search" data-testid="tabs.search">5. Search</button>
+      <button type="button" id="tabs.supervisor" class="tab-btn" role="tab" aria-selected="false" data-tab="supervisor" data-testid="tabs.supervisor">6. Agent Bridge</button>
     </nav>
 
     <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
@@ -48,8 +50,9 @@
       <section id="tab-autopilot" class="panel active" role="tabpanel">
         <div class="grid-2">
           <div class="card">
-            <h2>1-Click Archive Autopilot</h2>
-            <p class="hint">Handles tool installation, AI model downloads, Immich read-only setup, Tailscale HTTPS, full local AI captioning, and verified backup mirroring in one flow.</p>
+            <h2>Autopilot</h2>
+            <p class="hint">VaultPilot reads your files and writes two kinds of new files next to them: .xmp (captions and tags) and .srt (speech). It does not change, move or delete photos or videos unless you tick an option in Setup that says so.</p>
+            <p class="hint">Handles tool installation, AI model downloads, Immich read-only setup, Tailscale HTTPS, full local AI captioning, and verified backup copy in one flow.</p>
 
             <label class="field-label" for="autopilot.source_mode">Where are your photos &amp; videos?</label>
             <select id="autopilot.source_mode" class="input" data-testid="autopilot.source_mode" aria-label="Autopilot Source Mode">
@@ -84,13 +87,13 @@
 
             <div class="check-row">
               <label><input id="autopilot.include_immich" type="checkbox" checked data-testid="autopilot.include_immich" aria-label="Start Immich photo server read-only" /> Start Immich gallery &amp; Tailscale HTTPS automatically</label>
-              <label><input id="autopilot.include_backup" type="checkbox" data-testid="autopilot.include_backup" aria-label="Mirror enriched archive to backup folder with SHA-256 verify" /> Mirror &amp; SHA-256 verify to backup folder after enrichment</label>
-              <label><input id="autopilot.confirm_system" type="checkbox" data-testid="autopilot.confirm_system" aria-label="Allow missing prerequisite system installs" /> Allow installing missing tools automatically (FFmpeg, Ollama, Docker, Tailscale)</label>
+              <label><input id="autopilot.include_backup" type="checkbox" data-testid="autopilot.include_backup" aria-label="Mirror enriched archive to backup folder with SHA-256 verify" /> Copy to the backup folder and verify with SHA-256 after enrichment</label>
+              <label><input id="autopilot.confirm_system" type="checkbox" data-testid="autopilot.confirm_system" aria-label="Allow missing prerequisite system installs" /> Allow VaultPilot to install missing tools (runs winget, brew or apt on this computer)</label>
             </div>
 
             <div class="btn-row">
               <button type="button" id="autopilot.start_btn" class="btn btn-primary" data-testid="autopilot.start_btn">Run Complete 1-Click Autopilot</button>
-              <button type="button" id="autopilot.sync_diffs_btn" class="btn btn-secondary" data-testid="autopilot.sync_diffs_btn">Sync &amp; Categorize Diffs Only</button>
+              <button type="button" id="autopilot.sync_diffs_btn" class="btn btn-secondary" data-testid="autopilot.sync_diffs_btn">Process New and Changed Files Only</button>
               <button type="button" id="autopilot.pause_btn" class="btn btn-secondary" data-testid="autopilot.pause_btn">Pause</button>
               <button type="button" id="autopilot.resume_btn" class="btn btn-secondary" data-testid="autopilot.resume_btn">Resume</button>
               <button type="button" id="autopilot.stop_btn" class="btn btn-danger" data-testid="autopilot.stop_btn">Stop</button>
@@ -175,7 +178,7 @@
             <p id="tier-recommendation" class="hint">Checking hardware VRAM recommendation...</p>
             <div id="tools-list" class="tools-list"></div>
             <div class="check-row">
-              <label><input id="setup.confirm_system" type="checkbox" data-testid="setup.confirm_system" aria-label="Allow system-level installs such as Docker and Tailscale" /> Allow system-level installs (Docker / Tailscale / FFmpeg)</label>
+              <label><input id="setup.confirm_system" type="checkbox" data-testid="setup.confirm_system" aria-label="Allow system-level installs such as Docker and Tailscale" /> Allow VaultPilot to install missing tools (runs winget, brew or apt on this computer)</label>
             </div>
             <div class="btn-row">
               <button type="button" id="setup.auto_setup" class="btn btn-primary" data-testid="setup.auto_setup">Auto-Setup Tools &amp; Pull AI Models</button>
@@ -194,7 +197,7 @@
             </div>
             <div class="btn-row">
               <button type="button" id="pipeline.run_all" class="btn btn-primary" data-testid="pipeline.run_all">Run Full Pipeline</button>
-              <button type="button" id="pipeline.run_diffs" class="btn btn-secondary" data-testid="pipeline.run_diffs">Sync Diffs Only</button>
+              <button type="button" id="pipeline.run_diffs" class="btn btn-secondary" data-testid="pipeline.run_diffs">Process New and Changed Files Only</button>
               <button type="button" id="pipeline.pause" class="btn btn-secondary" data-testid="pipeline.pause">Pause</button>
               <button type="button" id="pipeline.resume" class="btn btn-secondary" data-testid="pipeline.resume">Resume</button>
               <button type="button" id="pipeline.retry_errors" class="btn btn-secondary" data-testid="pipeline.retry_errors">Retry Errors</button>
@@ -242,7 +245,7 @@
 
             <div id="immich-cloudflare-wrap" class="hidden">
               <label class="field-label" for="immich.cloudflare_token">Cloudflare Tunnel Token</label>
-              <input id="immich.cloudflare_token" class="input" type="password" placeholder="eyJhIjoi..." data-testid="immich.cloudflare_token" aria-label="Cloudflare Tunnel Token" />
+              <input id="immich.cloudflare_token" class="input" type="password" autocomplete="off" placeholder="eyJhIjoi..." data-testid="immich.cloudflare_token" aria-label="Cloudflare Tunnel Token" />
             </div>
 
             <div class="btn-row">
@@ -258,8 +261,8 @@
           </div>
 
           <div class="card">
-            <h2>Drive Health, Formatting &amp; Multi-Drive Backup</h2>
-            <p class="hint">Inspect volumes before copying 500 GB archives, format spare non-OS drives safely, or mirror verified backups.</p>
+            <h2>Drive health, backup copy and formatting</h2>
+            <p class="hint">Inspect volumes before copying 500 GB archives, format spare non-OS drives safely, or copy verified backups.</p>
             <div class="btn-row">
               <button type="button" id="storage.refresh_drives" class="btn btn-secondary" data-testid="storage.refresh_drives">Inspect Drives</button>
             </div>
@@ -274,15 +277,17 @@
               <input id="storage.backup_dir" class="input" type="text" placeholder="backup-archive" data-testid="storage.backup_dir" aria-label="Backup Drive Folder" />
               <button type="button" id="storage.browse_backup" class="btn btn-secondary btn-compact" data-testid="storage.browse_backup">Browse...</button>
             </div>
+            <p class="hint">Copies new and changed files. Never deletes anything from the backup.</p>
             <div class="check-row">
               <label><input id="storage.verify_mirror" type="checkbox" data-testid="storage.verify_mirror" aria-label="Verify SHA-256 hashes after mirror" /> Verify SHA-256 checksums after copy</label>
             </div>
             <div class="btn-row">
-              <button type="button" id="storage.mirror_btn" class="btn btn-primary" data-testid="storage.mirror_btn">Mirror Archive to Backup</button>
+              <button type="button" id="storage.mirror_btn" class="btn btn-primary" data-testid="storage.mirror_btn">Copy Archive to Backup</button>
             </div>
 
             <hr class="divider-line" />
             <h3>Guarded Non-System Volume Format</h3>
+            <div class="warn-box">Erases every file on the selected drive. Windows only. VaultPilot refuses the system drive and any drive that holds your archive, backup, work or Immich folder.</div>
             <div class="grid-2-tight">
               <div>
                 <label class="field-label" for="storage.format_drive">Format Target Drive</label>
@@ -346,7 +351,7 @@
       <section id="tab-supervisor" class="panel" role="tabpanel">
         <div class="grid-2">
           <div class="card">
-            <h2>Local VLM Prompt Contract</h2>
+            <h2>Caption prompt</h2>
             <p class="hint">Cloud AI assistants can inspect sanitized counts and refine these prompt templates without touching media or filenames.</p>
             <label class="field-label" for="supervisor.prompt_system">System Prompt</label>
             <textarea id="supervisor.prompt_system" class="input textarea" rows="4" data-testid="supervisor.prompt_system" aria-label="System Prompt"></textarea>
@@ -361,7 +366,7 @@
           </div>
 
           <div class="card">
-            <h2>Sanitized Cloud AI Telemetry Contract</h2>
+            <h2>What an AI agent can see</h2>
             <p class="hint">Exact output exposed by <code>vaultpilot supervisor status</code>. Zero paths, filenames, names, OCR, or transcripts leave this device.</p>
             <pre id="supervisor-json" class="log-box">{}</pre>
           </div>

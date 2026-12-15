@@ -547,7 +547,9 @@ class ArchiveDatabase:
         media_type: str = "",
     ) -> list[dict[str, Any]]:
         # Execute crash-safe FTS5 search supporting natural tokens and optional year/type filters.
-        tokens = re.findall(r"[0-9A-Za-z_]+", query)
+        tokens = re.findall(r"\w+", query)
+        if query.strip() and not tokens:
+            return []
         clauses: list[str] = []
         if tokens:
             clauses.append(" AND ".join(f'"{tok}"' for tok in tokens))

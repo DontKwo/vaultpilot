@@ -1,7 +1,7 @@
 {
   "run_id": "playwright_e2e_vaultpilot",
   "framework": "web",
-  "commit": "173ac4cfcdbdaaa723ce8cea0753396572bd5f01",
+  "commit": "3b8ddd6c175be4654d32db891cfcc6ca0f5657ff",
   "interactions": [
     {
       "control_id": "autopilot.resume_recovery",
@@ -471,7 +471,7 @@
       "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
       "sequence_number": 47,
       "screen_state_id": "default",
-      "source_hash": "e41c7f742685c2c1"
+      "source_hash": "9d9939be9bb14ac0"
     },
     {
       "control_id": "immich.domain",
@@ -762,6 +762,16 @@
       "sequence_number": 76,
       "screen_state_id": "default",
       "source_hash": "774747f597ab8d96"
+    },
+    {
+      "control_id": "theme.toggle",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 77,
+      "screen_state_id": "default",
+      "source_hash": "7a80ef81462e623c"
     }
   ],
   "cases": [

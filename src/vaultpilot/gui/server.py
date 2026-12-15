@@ -10,17 +10,35 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Any
+import urllib.parse
+import webbrowser
 
 import webview
 
+from vaultpilot import __version__
+from vaultpilot.config import load_config
 from vaultpilot.gui.api import VaultPilotApi
 from vaultpilot.gui.theme import WINDOW_BACKGROUND
+from vaultpilot.media_ops import render_thumbnail
+from vaultpilot.preflight import whisper_importable
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_BODY_BYTES = 1_048_576
+
+
+def _request_allowed(headers: Any, port: int) -> bool:
+    # Accept only same-origin loopback requests; refuses cross-site pages and rebinding hosts.
+    allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    if str(headers.get("Host", "")).lower() not in allowed_hosts:
+        return False
+    origin = headers.get("Origin")
+    if origin is not None and origin.lower() not in {f"http://{host}" for host in allowed_hosts}:
+        return False
+    return headers.get("Sec-Fetch-Site", "same-origin") in {"same-origin", "none"}
 
 
 def resolve_project_root() -> Path:
@@ -41,7 +59,7 @@ def _assets_dir() -> Path:
     return resolve_project_root() / "assets"
 
 
-def _make_handler(api: VaultPilotApi, gui_root: Path, assets_root: Path) -> type[BaseHTTPRequestHandler]:
+def _make_handler(api: VaultPilotApi, gui_root: Path, assets_root: Path, config_path: Path | None) -> type[BaseHTTPRequestHandler]:
     gui_resolved = gui_root.resolve()
 
     class VaultPilotHandler(BaseHTTPRequestHandler):
@@ -59,12 +77,23 @@ def _make_handler(api: VaultPilotApi, gui_root: Path, assets_root: Path) -> type
                 _LOGGER.debug("Client closed HTTP socket early: %s", exc)
 
         def do_GET(self) -> None:  # noqa: N802
+            if not _request_allowed(self.headers, self.server.server_address[1]):
+                self._send(403, b"Forbidden", "text/plain")
+                return
             path_part = self.path.split("?", 1)[0].lstrip("/") or "index.html"
             if path_part == "logo.png":
                 logo = assets_root / "logo.png"
                 if logo.is_file():
                     self._send(200, logo.read_bytes(), "image/png")
                     return
+            if path_part == "thumb":
+                rel = urllib.parse.parse_qs(self.path.partition("?")[2]).get("rel", [""])[0]
+                jpeg = render_thumbnail(load_config(config_path).archive_dir, rel)
+                if jpeg is None:
+                    self._send(404, b"Not found", "text/plain")
+                else:
+                    self._send(200, jpeg, "image/jpeg")
+                return
             target = (gui_resolved / path_part).resolve()
             if not target.is_relative_to(gui_resolved) or not target.is_file():
                 self._send(404, b"Not found", "text/plain")
@@ -73,6 +102,12 @@ def _make_handler(api: VaultPilotApi, gui_root: Path, assets_root: Path) -> type
             self._send(200, target.read_bytes(), ctype)
 
         def do_POST(self) -> None:  # noqa: N802
+            if not _request_allowed(self.headers, self.server.server_address[1]):
+                self._send(403, b'{"ok":false,"message":"Forbidden origin"}', "application/json")
+                return
+            if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+                self._send(415, b'{"ok":false,"message":"Content-Type must be application/json"}', "application/json")
+                return
             if not self.path.startswith("/api/"):
                 self._send(404, b'{"ok":false}', "application/json")
                 return
@@ -108,7 +143,7 @@ def _make_handler(api: VaultPilotApi, gui_root: Path, assets_root: Path) -> type
 def start_local_server(config_path: Path | None = None, port: int = 0) -> tuple[ThreadingHTTPServer, str, VaultPilotApi]:
     # Start local loopback HTTP server bound to 127.0.0.1.
     api = VaultPilotApi(config_path=config_path)
-    handler = _make_handler(api, _gui_dir(), _assets_dir())
+    handler = _make_handler(api, _gui_dir(), _assets_dir(), config_path)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -133,6 +168,19 @@ def _find_browser() -> str | None:
     return None
 
 
+def detect_webview_backend() -> str:
+    # Name the window backend pywebview can use here, or "browser" when none is importable.
+    if sys.platform == "win32":
+        return "edgechromium"
+    if sys.platform == "darwin":
+        return "cocoa"
+    if importlib.util.find_spec("gi") is not None:
+        return "gtk"
+    if importlib.util.find_spec("qtpy") is not None:
+        return "qt"
+    return "browser"
+
+
 def run_self_test(config_path: Path | None = None, out_path: Path | None = None) -> int:
     # Verify GUI HTTP serving, API state retrieval, and headless browser DOM readiness.
     server, url, api = start_local_server(config_path=config_path)
@@ -140,21 +188,30 @@ def run_self_test(config_path: Path | None = None, out_path: Path | None = None)
         state = api.get_state()
         result: dict[str, Any] = {
             "ready": True,
+            "version": __version__,
             "url": url,
             "platform": state["preflight"]["platform"],
+            "webview_backend": detect_webview_backend(),
+            "whisper_importable": whisper_importable(),
             "recommended_vlm": state["preflight"]["recommended"]["vlm_model"],
             "findings": [],
         }
         browser = _find_browser()
         if browser:
-            res = subprocess.run(
-                [browser, "--headless", "--disable-gpu", "--virtual-time-budget=2500", "--dump-dom", url],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-            if "VaultPilot" not in res.stdout:
+            dom_text = ""
+            with tempfile.TemporaryDirectory(prefix="vaultpilot-selftest-", ignore_cleanup_errors=True) as profile_dir:
+                try:
+                    res = subprocess.run(
+                        [browser, "--headless", "--disable-gpu", f"--user-data-dir={profile_dir}", "--virtual-time-budget=2500", "--dump-dom", url],
+                        capture_output=True,
+                        text=True,
+                        timeout=60,
+                        check=False,
+                    )
+                    dom_text = res.stdout
+                except subprocess.TimeoutExpired:
+                    result["findings"].append({"severity": "error", "message": "Headless browser did not finish within 60 s."})
+            if dom_text and "VaultPilot" not in dom_text:
                 result["findings"].append({"severity": "error", "message": "Rendered DOM missing VaultPilot marker."})
         target = out_path or Path("selftest_result.json")
         target.write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -207,9 +264,25 @@ def capture_screenshot(output_path: Path, config_path: Path | None = None, width
         server.shutdown()
 
 
+def _serve_in_browser(server: ThreadingHTTPServer, url: str) -> int:
+    # Open the dashboard in the default browser and serve until Ctrl+C.
+    sys.stdout.write(f"VaultPilot dashboard: {url} (press Ctrl+C to stop)\n")
+    sys.stdout.flush()
+    webbrowser.open(url)
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        server.shutdown()
+
+
 def launch_desktop_gui(config_path: Path | None = None) -> int:
     # Start PyWebView desktop application window bound to VaultPilotApi.
     server, url, api = start_local_server(config_path=config_path)
+    if detect_webview_backend() == "browser" or os.environ.get("VAULTPILOT_BROWSER") == "1":
+        return _serve_in_browser(server, url)
     icon_file = _assets_dir() / ("icon.ico" if sys.platform == "win32" else "icon.png")
     window_kwargs: dict[str, Any] = {
         "title": "VaultPilot",

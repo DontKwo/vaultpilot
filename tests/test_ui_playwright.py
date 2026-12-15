@@ -323,6 +323,9 @@ def test_playwright_exercises_every_control(tmp_path: Path) -> None:
             assert overflow is False
             assert errors == []
 
+            page.click('[data-testid="theme.toggle"]')
+            seq = _record_interaction(interactions, "theme.toggle", "mouse", seq)
+
             _attach_source_hashes(interactions)
             evidence = {
                 "run_id": "playwright_e2e_vaultpilot",

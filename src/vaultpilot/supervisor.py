@@ -16,6 +16,15 @@ _MAX_BODY_BYTES = 1_048_576
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
+def _bridge_request_allowed(headers: Any, port: int, allow_lan: bool) -> bool:
+    # Refuse browser-originated requests; refuse non-loopback Host names unless LAN mode is on.
+    if headers.get("Origin") is not None or headers.get("Sec-Fetch-Site") is not None:
+        return False
+    if allow_lan:
+        return True
+    return str(headers.get("Host", "")).lower() in {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+
 def _read_gpu_vram_telemetry() -> dict[str, Any]:
     # Query nvidia-smi for numeric GPU memory stats only.
     nvidia_smi = resolve_tool("nvidia-smi")
@@ -119,6 +128,9 @@ def start_supervisor_bridge(
                 _LOGGER.debug("Supervisor bridge client closed early: %s", exc)
 
         def do_GET(self) -> None:  # noqa: N802
+            if not _bridge_request_allowed(self.headers, self.server.server_address[1], allow_lan):
+                self._send_json(403, {"ok": False, "error": "forbidden_origin"})
+                return
             cfg = load_config(config_path)
             route = self.path.split("?", 1)[0]
             if route == "/health":
@@ -131,6 +143,12 @@ def start_supervisor_bridge(
                 self._send_json(403, {"ok": False, "error": "airgap_route_blocked"})
 
         def do_POST(self) -> None:  # noqa: N802
+            if not _bridge_request_allowed(self.headers, self.server.server_address[1], allow_lan):
+                self._send_json(403, {"ok": False, "error": "forbidden_origin"})
+                return
+            if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+                self._send_json(415, {"ok": False, "error": "unsupported_media_type"})
+                return
             cfg = load_config(config_path)
             route = self.path.split("?", 1)[0]
             try:

@@ -1,4 +1,5 @@
 """Cross-platform hardware detection, dependency inspection, and auto-installer."""
+import importlib
 import importlib.util
 import logging
 import platform
@@ -13,6 +14,15 @@ from vaultpilot.immich import check_docker_running, get_tailscale_status
 from vaultpilot.tools import build_tool_env, resolve_tool
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def whisper_importable() -> bool:
+    # Report whether faster_whisper and its native runtime load in this process.
+    try:
+        importlib.import_module("faster_whisper")
+    except Exception:
+        return False
+    return True
 
 
 def detect_platform() -> str:
@@ -124,7 +134,7 @@ def inspect_tools(
 
     whisper_ok = False
     if include_whisper:
-        whisper_ok = importlib.util.find_spec("faster_whisper") is not None or resolve_tool("whisper") is not None
+        whisper_ok = whisper_importable() or resolve_tool("whisper") is not None
     tools["faster-whisper"] = {"present": whisper_ok, "path": "bundled-or-python" if whisper_ok else ""}
 
     ollama_running, installed_models = list_ollama_models(ollama_url)
@@ -151,20 +161,20 @@ def inspect_tools(
 
 _INSTALL_COMMANDS: dict[str, dict[str, tuple[list[str], bool, str]]] = {
     "windows": {
-        "ffmpeg": (["winget", "install", "-e", "--id", "Gyan.FFmpeg", "--accept-package-agreements", "--accept-source-agreements"], False, "FFmpeg & FFprobe"),
-        "ffprobe": (["winget", "install", "-e", "--id", "Gyan.FFmpeg", "--accept-package-agreements", "--accept-source-agreements"], False, "FFmpeg & FFprobe"),
-        "exiftool": (["winget", "install", "-e", "--id", "OliverBetz.ExifTool", "--accept-package-agreements", "--accept-source-agreements"], False, "ExifTool"),
-        "ollama": (["winget", "install", "-e", "--id", "Ollama.Ollama", "--accept-package-agreements", "--accept-source-agreements"], False, "Ollama local AI runner"),
-        "rclone": (["winget", "install", "-e", "--id", "Rclone.Rclone", "--accept-package-agreements", "--accept-source-agreements"], False, "rclone cloud transfer"),
+        "ffmpeg": (["winget", "install", "-e", "--id", "Gyan.FFmpeg", "--accept-package-agreements", "--accept-source-agreements"], True, "FFmpeg & FFprobe"),
+        "ffprobe": (["winget", "install", "-e", "--id", "Gyan.FFmpeg", "--accept-package-agreements", "--accept-source-agreements"], True, "FFmpeg & FFprobe"),
+        "exiftool": (["winget", "install", "-e", "--id", "OliverBetz.ExifTool", "--accept-package-agreements", "--accept-source-agreements"], True, "ExifTool"),
+        "ollama": (["winget", "install", "-e", "--id", "Ollama.Ollama", "--accept-package-agreements", "--accept-source-agreements"], True, "Ollama local AI runner"),
+        "rclone": (["winget", "install", "-e", "--id", "Rclone.Rclone", "--accept-package-agreements", "--accept-source-agreements"], True, "rclone cloud transfer"),
         "tailscale": (["winget", "install", "-e", "--id", "Tailscale.Tailscale", "--accept-package-agreements", "--accept-source-agreements"], True, "Tailscale private mesh VPN"),
         "docker": (["winget", "install", "-e", "--id", "Docker.DockerDesktop", "--accept-package-agreements", "--accept-source-agreements"], True, "Docker Desktop (system install)"),
     },
     "macos": {
-        "ffmpeg": (["brew", "install", "ffmpeg"], False, "FFmpeg & FFprobe"),
-        "ffprobe": (["brew", "install", "ffmpeg"], False, "FFmpeg & FFprobe"),
-        "exiftool": (["brew", "install", "exiftool"], False, "ExifTool"),
-        "ollama": (["brew", "install", "ollama"], False, "Ollama local AI runner"),
-        "rclone": (["brew", "install", "rclone"], False, "rclone cloud transfer"),
+        "ffmpeg": (["brew", "install", "ffmpeg"], True, "FFmpeg & FFprobe"),
+        "ffprobe": (["brew", "install", "ffmpeg"], True, "FFmpeg & FFprobe"),
+        "exiftool": (["brew", "install", "exiftool"], True, "ExifTool"),
+        "ollama": (["brew", "install", "ollama"], True, "Ollama local AI runner"),
+        "rclone": (["brew", "install", "rclone"], True, "rclone cloud transfer"),
         "tailscale": (["brew", "install", "--cask", "tailscale"], True, "Tailscale private mesh VPN"),
         "docker": (["brew", "install", "--cask", "docker"], True, "Docker Desktop (cask install)"),
     },
@@ -236,9 +246,11 @@ def execute_install_step(step: dict[str, Any], confirmed: bool = False) -> dict[
     if pkg_mgr:
         cmd[0] = pkg_mgr
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=600, check=False, env=build_tool_env())
+        res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600, check=False, env=build_tool_env())
     except FileNotFoundError:
         return {"ok": False, "tool": step.get("tool", ""), "message": f"Package manager '{cmd[0]}' not found."}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "tool": step.get("tool", ""), "message": "Install did not finish within 600 s. Run the command in a terminal instead.", "cmd": cmd}
     return {
         "ok": res.returncode == 0,
         "tool": step.get("tool", ""),
