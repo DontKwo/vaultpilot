@@ -19,8 +19,8 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
       - name: Clone ai-dev-tools at a pinned commit
@@ -51,8 +51,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
       - name: Install dependencies
@@ -72,8 +72,8 @@ jobs:
     needs: [lint, test]
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
       - name: Install dependencies
@@ -93,7 +93,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force release-assets | Out-Null
           Compress-Archive -Path dist\VaultPilot -DestinationPath release-assets\VaultPilot-Windows.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-package
           path: release-assets/VaultPilot-Windows.zip
@@ -102,8 +102,8 @@ jobs:
     needs: [lint, test]
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
       - name: Install dependencies
@@ -115,7 +115,7 @@ jobs:
           python3 -c "import json; r = json.load(open('selftest_result.json')); print(r); assert r['whisper_importable']"
           mkdir -p release-assets
           hdiutil create -volname "VaultPilot" -srcfolder dist/VaultPilot.app -ov -format UDZO release-assets/VaultPilot-macOS.dmg
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos-package
           path: release-assets/VaultPilot-macOS.dmg
@@ -124,8 +124,8 @@ jobs:
     needs: [lint, test]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
       - name: Install GTK WebKit and PyGObject build packages
@@ -144,7 +144,7 @@ jobs:
           python3 -c "import json; r = json.load(open('selftest_result.json')); print('::notice::Linux window backend: ' + r['webview_backend'])"
           mkdir -p release-assets
           tar -czf release-assets/VaultPilot-Linux.tar.gz -C dist VaultPilot
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-package
           path: release-assets/VaultPilot-Linux.tar.gz
@@ -158,8 +158,8 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -180,11 +180,11 @@ jobs:
           format: spdx-json
           output-file: dist/VaultPilot-sbom.spdx.json
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: "dist/*"
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: VaultPilot ${{ github.ref_name }}
