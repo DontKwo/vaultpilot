@@ -257,13 +257,35 @@ def _find_browser() -> str | None:
     return None
 
 
+def _can_load_gtk_webkit() -> bool:
+    # Verify both GTK3 and WebKit2 GObject typelibs load before advertising the gtk backend.
+    try:
+        gi = importlib.import_module("gi")
+        gi.require_version("Gtk", "3.0")
+        loaded_webkit = False
+        for api_ver in ("4.1", "4.0"):
+            try:
+                gi.require_version("WebKit2", api_ver)
+                loaded_webkit = True
+                break
+            except ValueError:
+                continue
+        if not loaded_webkit:
+            return False
+        importlib.import_module("gi.repository.Gtk")
+        importlib.import_module("gi.repository.WebKit2")
+        return True
+    except (ImportError, ValueError, OSError, RuntimeError):
+        return False
+
+
 def detect_webview_backend() -> str:
-    # Name the window backend pywebview can use here, or "browser" when none is importable.
+    # Name the window backend pywebview can use here, or "browser" when none loads cleanly.
     if sys.platform == "win32":
         return "edgechromium"
     if sys.platform == "darwin":
         return "cocoa"
-    if importlib.util.find_spec("gi") is not None:
+    if _can_load_gtk_webkit():
         return "gtk"
     if importlib.util.find_spec("qtpy") is not None:
         return "qt"
