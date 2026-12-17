@@ -122,12 +122,17 @@ def test_immich_compose_presets_and_cloudflare_token(tmp_path: Path) -> None:
 
     caddy_res = generate_immich_files(immich_dir, archive_dir, use_nvidia=False, access_mode="caddy", domain="photos.example.com")
     assert caddy_res["access_mode"] == "caddy"
-    assert "immich_caddy" in Path(caddy_res["compose_file"]).read_text(encoding="utf-8")
-    assert "photos.example.com" in (immich_dir / "Caddyfile").read_text(encoding="utf-8")
+    assert "vaultpilot_immich_caddy" in Path(caddy_res["compose_file"]).read_text(encoding="utf-8")
+    caddyfile_lines = (immich_dir / "Caddyfile").read_text(encoding="utf-8").splitlines()
+    assert caddyfile_lines[0] == "photos.example.com {"
 
     cf_res = generate_immich_files(immich_dir, archive_dir, use_nvidia=False, access_mode="cloudflare", cloudflare_token="tok_secret_123")
-    assert "immich_cloudflared" in Path(cf_res["compose_file"]).read_text(encoding="utf-8")
-    assert "CLOUDFLARE_TUNNEL_TOKEN=tok_secret_123" in Path(cf_res["env_file"]).read_text(encoding="utf-8")
+    compose_cf = Path(cf_res["compose_file"]).read_text(encoding="utf-8")
+    assert "vaultpilot_immich_cloudflared" in compose_cf
+    assert "name: vaultpilot-immich" in compose_cf
+    env_cf = Path(cf_res["env_file"]).read_text(encoding="utf-8")
+    assert "IMMICH_VERSION=v" in env_cf and "postgres_local_vaultpilot" not in env_cf
+    assert "CLOUDFLARE_TUNNEL_TOKEN=tok_secret_123" in env_cf
 
 
 def test_storage_format_guard_and_verified_mirror(tmp_path: Path) -> None:

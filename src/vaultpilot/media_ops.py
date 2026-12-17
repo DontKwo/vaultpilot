@@ -7,6 +7,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from typing import Any, Callable
 from xml.sax.saxutils import escape
@@ -72,19 +73,21 @@ def infer_date_from_path(rel_path: str) -> str:
     return ""
 
 
-def _check_media_integrity(path: Path, media_type: str) -> bool:
-    # Verify non-empty file and decode header cleanly using Pillow (with HEIC) or ffprobe.
+def _check_media_integrity(path: Path, media_type: str) -> str:
+    # Verify non-empty file and decode header cleanly using Pillow or ffprobe; return healthy, corrupt, or unchecked.
     if path.stat().st_size <= 0:
-        return False
+        return "corrupt"
     if media_type == "image":
         try:
             with Image.open(path) as img:
                 img.verify()
-            return True
+            return "healthy"
         except Exception:
-            return False
-    ffprobe_bin = resolve_tool("ffprobe")
-    if media_type == "video" and ffprobe_bin:
+            return "corrupt"
+    if media_type == "video":
+        ffprobe_bin = resolve_tool("ffprobe")
+        if not ffprobe_bin:
+            return "unchecked"
         try:
             res = subprocess.run(
                 [ffprobe_bin, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
@@ -94,10 +97,10 @@ def _check_media_integrity(path: Path, media_type: str) -> bool:
                 check=False,
                 env=build_tool_env(),
             )
-            return res.returncode == 0
+            return "healthy" if res.returncode == 0 else "corrupt"
         except Exception:
-            return False
-    return True
+            return "corrupt"
+    return "healthy"
 
 
 def _lossless_jpeg_optimize(path: Path) -> bool:
@@ -143,6 +146,7 @@ def run_stage0_audit(
     new_files = 0
     modified_files = 0
     carried_files = 0
+    unchecked_videos = 0
     interrupted = False
 
     with db.batch_pipeline() as conn:
@@ -173,14 +177,27 @@ def run_stage0_audit(
                     healthy = not bool(cached["corrupt_flag"])
                     skipped_cached += 1
                 else:
-                    healthy = _check_media_integrity(full, media_type)
+                    integrity = _check_media_integrity(full, media_type)
+                    healthy = integrity != "corrupt"
+                    err_code = "ffprobe_missing_unchecked" if integrity == "unchecked" else ""
+                    if integrity == "unchecked":
+                        unchecked_videos += 1
                     if healthy and enable_lossless_jpeg and _lossless_jpeg_optimize(full):
                         stat_info = full.stat()
                         size_bytes = stat_info.st_size
                         mtime_ns = stat_info.st_mtime_ns
                         optimized_jpegs += 1
                     sha = compute_sha256(full)
-                    status = db.upsert_audit_item(rel, sha, size_bytes, media_type, corrupt=not healthy, mtime_ns=mtime_ns, conn=conn)
+                    status = db.upsert_audit_item(
+                        rel,
+                        sha,
+                        size_bytes,
+                        media_type,
+                        corrupt=not healthy,
+                        mtime_ns=mtime_ns,
+                        last_error_code=err_code,
+                        conn=conn,
+                    )
                     conn.commit()
                     if status == "new":
                         new_files += 1
@@ -215,6 +232,7 @@ def run_stage0_audit(
     return {
         "total": total,
         "corrupt": len(corrupt_rows),
+        "unchecked": unchecked_videos,
         "cached": skipped_cached,
         "optimized_jpeg": optimized_jpegs,
         "new_files": new_files,
@@ -519,16 +537,112 @@ def build_xmp_sidecar_xml(
     )
 
 
+def _merge_foreign_xmp_exiftool(
+    sidecar_path: Path,
+    full_desc: str,
+    flat_tags: list[str],
+    hier_tags: list[str],
+    backup_root: Path,
+    rel: str,
+) -> bool:
+    # Back up existing non-VaultPilot XMP sidecar once, then merge caption and tag fields via ExifTool.
+    exiftool_bin = resolve_tool("exiftool")
+    if not exiftool_bin or not sidecar_path.is_file():
+        return False
+    backup_path = backup_root / f"{rel}.orig.xmp"
+    backup_path.parent.mkdir(parents=True, exist_ok=True)
+    if not backup_path.exists():
+        shutil.copy2(sidecar_path, backup_path)
+    cmd = [
+        exiftool_bin,
+        "-overwrite_original",
+        f"-XMP-dc:Description={full_desc}",
+        f"-XMP-tiff:ImageDescription={full_desc}",
+    ]
+    for tag in flat_tags:
+        cmd.append(f"-XMP-dc:Subject={tag}")
+    for htag in hier_tags:
+        cmd.append(f"-XMP-lr:HierarchicalSubject={htag}")
+    cmd.append(str(sidecar_path))
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False, env=build_tool_env())
+        return res.returncode == 0
+    except Exception as exc:  # noqa: BLE001
+        _LOGGER.debug("ExifTool sidecar merge failed on %s: %s", rel, exc)
+        return False
+
+
+def remove_own_sidecars(
+    archive_dir: Path,
+    db: ArchiveDatabase,
+    dry_run: bool = False,
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    # Delete only XMP sidecars written by VaultPilot plus tracked video SRT subtitles, leaving foreign files intact.
+    root = archive_dir.resolve()
+    xmp_targets: list[Path] = []
+    foreign_skipped = 0
+    for cand in sorted(root.rglob("*.xmp")):
+        if not cand.is_file():
+            continue
+        if is_own_sidecar(cand):
+            xmp_targets.append(cand)
+        else:
+            foreign_skipped += 1
+
+    srt_targets: list[Path] = []
+    for rel_video in db.list_tracked_video_paths():
+        srt_cand = Path(f"{root / rel_video}.srt")
+        if srt_cand.is_file():
+            srt_targets.append(srt_cand)
+
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "xmp_to_remove": len(xmp_targets),
+            "srt_to_remove": len(srt_targets),
+            "foreign_skipped": foreign_skipped,
+            "paths": [p.relative_to(root).as_posix() for p in (xmp_targets + srt_targets)[:50]],
+        }
+
+    removed_xmp = 0
+    removed_srt = 0
+    affected_rels: list[str] = []
+    for path in xmp_targets:
+        rel_sidecar = path.relative_to(root).as_posix()
+        media_rel = rel_sidecar[: -len(".xmp")]
+        path.unlink(missing_ok=True)
+        removed_xmp += 1
+        affected_rels.append(media_rel)
+    for path in srt_targets:
+        path.unlink(missing_ok=True)
+        removed_srt += 1
+    db.mark_sidecars_removed(affected_rels)
+    if on_progress:
+        on_progress(f"Removed {removed_xmp} VaultPilot .xmp and {removed_srt} .srt file(s); kept {foreign_skipped} foreign sidecar(s).")
+    return {
+        "ok": True,
+        "dry_run": False,
+        "xmp_removed": removed_xmp,
+        "srt_removed": removed_srt,
+        "foreign_skipped": foreign_skipped,
+    }
+
+
 def run_stage5_xmp_and_fts(
     archive_dir: Path,
     db: ArchiveDatabase,
     force_all: bool = False,
+    merge_foreign: bool = False,
     on_progress: Callable[[str], None] | None = None,
 ) -> dict[str, int]:
     # Atomically write dirty <file>.<ext>.xmp sidecars and refresh archive_index.db FTS5 rows.
     rows = db.list_exportable_items(force_all=force_all)
     written = 0
+    merged = 0
     foreign_rows: list[list[str]] = []
+    backup_root = db.work_dir / "sidecar_backups"
     with db.batch_pipeline() as conn:
         for row in rows:
             if wait_if_paused_or_stopped(db):
@@ -564,7 +678,11 @@ def run_stage5_xmp_and_fts(
             base_sidecar = media_path.with_suffix(".xmp")
             foreign = (sidecar_path.exists() and not is_own_sidecar(sidecar_path)) or (base_sidecar.exists() and not is_own_sidecar(base_sidecar))
             if foreign:
-                foreign_rows.append([rel])
+                target_merge = sidecar_path if sidecar_path.exists() else base_sidecar
+                if merge_foreign and _merge_foreign_xmp_exiftool(target_merge, full_desc, flat_tags, hier_tags, backup_root, rel):
+                    merged += 1
+                else:
+                    foreign_rows.append([rel])
             else:
                 tmp_path = Path(f"{media_path}.xmp.tmp")
                 tmp_path.write_text(xml_text, encoding="utf-8")
@@ -584,4 +702,4 @@ def run_stage5_xmp_and_fts(
     conflicts_tmp.replace(db.work_dir / "sidecar_conflicts.csv")
     if foreign_rows and on_progress:
         on_progress(f"Stage 5: kept {len(foreign_rows)} existing sidecars from other apps (see sidecar_conflicts.csv).")
-    return {"xmp_written": written, "xmp_skipped_foreign": len(foreign_rows)}
+    return {"xmp_written": written, "xmp_merged": merged, "xmp_skipped_foreign": len(foreign_rows)}

@@ -69,11 +69,9 @@ Sources: [PhotoPrism AI docs](https://docs.photoprism.app/user-guide/ai/), [immi
 
 ---
 
-## Roadmap
+## Docker & Headless Server Mode
 
-- [Dry run that shows what would be written](https://github.com/DontKwo/vaultpilot/issues/3)
-- [Docker image and server mode](https://github.com/DontKwo/vaultpilot/issues/4)
-- [Merge captions into sidecars that already exist](https://github.com/DontKwo/vaultpilot/issues/5)
+Build with `docker build -t vaultpilot .` and mount `/data/archive` and `/data/work` (`-p 8080:8080`, `-e VAULTPILOT_ALLOWED_HOSTS="vault.example.com"`), or run `vaultpilot --headless --host 0.0.0.0 --port 8080 --allowed-hosts vault.example.com`. Each web launch requires its injected `X-VaultPilot-Token` header on API requests.
 
 ---
 

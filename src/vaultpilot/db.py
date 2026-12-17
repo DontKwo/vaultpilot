@@ -159,6 +159,7 @@ class ArchiveDatabase:
         media_type: str,
         corrupt: bool,
         mtime_ns: int = 0,
+        last_error_code: str = "",
         conn: sqlite3.Connection | None = None,
     ) -> str:
         # Insert, update, or migrate audited row across renames without losing AI work on identical bytes.
@@ -170,8 +171,8 @@ class ArchiveDatabase:
             if existing:
                 if existing["sha256"] == sha256 and sha256:
                     active_conn.execute(
-                        "UPDATE media_items SET audited = 1, mtime_ns = ?, corrupt_flag = ?, updated_at = ? WHERE rel_path = ?",
-                        (mtime_ns, corrupt_int, now, rel_path),
+                        "UPDATE media_items SET audited = 1, mtime_ns = ?, corrupt_flag = ?, last_error_code = ?, updated_at = ? WHERE rel_path = ?",
+                        (mtime_ns, corrupt_int, last_error_code, now, rel_path),
                     )
                     return "unchanged"
                 transcribed_val = 0 if media_type == "video" else 1
@@ -180,10 +181,10 @@ class ArchiveDatabase:
                     UPDATE media_items
                     SET sha256 = ?, size_bytes = ?, mtime_ns = ?, media_type = ?, audited = 1,
                         corrupt_flag = ?, dated = 0, duped = 0, phash_hex = '',
-                        transcribed = ?, captioned = 0, xmp_dirty = 1, last_error_code = '', updated_at = ?
+                        transcribed = ?, captioned = 0, xmp_dirty = 1, last_error_code = ?, updated_at = ?
                     WHERE rel_path = ?
                     """,
-                    (sha256, size_bytes, mtime_ns, media_type, corrupt_int, transcribed_val, now, rel_path),
+                    (sha256, size_bytes, mtime_ns, media_type, corrupt_int, transcribed_val, last_error_code, now, rel_path),
                 )
                 return "modified"
 
@@ -226,10 +227,10 @@ class ArchiveDatabase:
 
             active_conn.execute(
                 """
-                INSERT INTO media_items (rel_path, sha256, size_bytes, mtime_ns, media_type, audited, corrupt_flag, updated_at)
-                VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                INSERT INTO media_items (rel_path, sha256, size_bytes, mtime_ns, media_type, audited, corrupt_flag, last_error_code, updated_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)
                 """,
-                (rel_path, sha256, size_bytes, mtime_ns, media_type, corrupt_int, now),
+                (rel_path, sha256, size_bytes, mtime_ns, media_type, corrupt_int, last_error_code, now),
             )
             return "new"
 
@@ -427,13 +428,30 @@ class ArchiveDatabase:
         with self._lock, self._connect(self.pipeline_path) as conn:
             if force_all:
                 rows = conn.execute(
-                    "SELECT * FROM media_items WHERE corrupt_flag = 0 AND (captioned = 1 OR transcribed = 1 OR dated = 1) ORDER BY rel_path"
+                    "SELECT * FROM media_items WHERE corrupt_flag = 0 AND last_error_code != 'video_keyframe_empty' AND (captioned = 1 OR transcribed = 1 OR dated = 1) ORDER BY rel_path"
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM media_items WHERE corrupt_flag = 0 AND (captioned = 1 OR transcribed = 1 OR dated = 1) AND (xmp_written = 0 OR xmp_dirty = 1) ORDER BY rel_path"
+                    "SELECT * FROM media_items WHERE corrupt_flag = 0 AND last_error_code != 'video_keyframe_empty' AND (captioned = 1 OR transcribed = 1 OR dated = 1) AND (xmp_written = 0 OR xmp_dirty = 1) ORDER BY rel_path"
                 ).fetchall()
             return [dict(row) for row in rows]
+
+    def list_tracked_video_paths(self) -> list[str]:
+        # Return relative paths of tracked video items in pipeline.db.
+        with self._lock, self._connect(self.pipeline_path) as conn:
+            rows = conn.execute("SELECT rel_path FROM media_items WHERE media_type = 'video' ORDER BY rel_path").fetchall()
+            return [str(r["rel_path"]) for r in rows]
+
+    def mark_sidecars_removed(self, rel_paths: list[str]) -> None:
+        # Reset sidecar export flags after undo removal so subsequent runs re-export cleanly.
+        if not rel_paths:
+            return
+        now = utc_now_iso()
+        with self._lock, self._connect(self.pipeline_path) as conn:
+            conn.executemany(
+                "UPDATE media_items SET xmp_written = 0, xmp_dirty = 1, updated_at = ? WHERE rel_path = ?",
+                [(now, rel) for rel in rel_paths],
+            )
 
     def set_control_stage(self, stage: str) -> None:
         # Update active pipeline stage label.

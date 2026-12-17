@@ -28,12 +28,12 @@
     </header>
 
     <nav class="tab-bar" role="tablist" aria-label="VaultPilot sections">
-      <button type="button" id="tabs.autopilot" class="tab-btn active" role="tab" aria-selected="true" data-tab="autopilot" data-testid="tabs.autopilot">1. Autopilot</button>
-      <button type="button" id="tabs.setup" class="tab-btn" role="tab" aria-selected="false" data-tab="setup" data-testid="tabs.setup">2. Setup</button>
-      <button type="button" id="tabs.pipeline" class="tab-btn" role="tab" aria-selected="false" data-tab="pipeline" data-testid="tabs.pipeline">3. Pipeline</button>
-      <button type="button" id="tabs.immich" class="tab-btn" role="tab" aria-selected="false" data-tab="immich" data-testid="tabs.immich">4. Immich &amp; Drives</button>
-      <button type="button" id="tabs.search" class="tab-btn" role="tab" aria-selected="false" data-tab="search" data-testid="tabs.search">5. Search</button>
-      <button type="button" id="tabs.supervisor" class="tab-btn" role="tab" aria-selected="false" data-tab="supervisor" data-testid="tabs.supervisor">6. Agent Bridge</button>
+      <button type="button" id="tabs.autopilot" class="tab-btn active" role="tab" aria-selected="true" aria-controls="tab-autopilot" tabindex="0" data-tab="autopilot" data-testid="tabs.autopilot">1. Autopilot</button>
+      <button type="button" id="tabs.setup" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-setup" tabindex="-1" data-tab="setup" data-testid="tabs.setup">2. Setup</button>
+      <button type="button" id="tabs.pipeline" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-pipeline" tabindex="-1" data-tab="pipeline" data-testid="tabs.pipeline">3. Pipeline</button>
+      <button type="button" id="tabs.immich" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-immich" tabindex="-1" data-tab="immich" data-testid="tabs.immich">4. Immich &amp; Drives</button>
+      <button type="button" id="tabs.search" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-search" tabindex="-1" data-tab="search" data-testid="tabs.search">5. Search</button>
+      <button type="button" id="tabs.supervisor" class="tab-btn" role="tab" aria-selected="false" aria-controls="tab-supervisor" tabindex="-1" data-tab="supervisor" data-testid="tabs.supervisor">6. Agent Bridge</button>
     </nav>
 
     <div id="status-banner" class="status-banner hidden" role="status" aria-live="polite"></div>
@@ -94,6 +94,7 @@
             <div class="btn-row">
               <button type="button" id="autopilot.start_btn" class="btn btn-primary" data-testid="autopilot.start_btn">Run Complete 1-Click Autopilot</button>
               <button type="button" id="autopilot.sync_diffs_btn" class="btn btn-secondary" data-testid="autopilot.sync_diffs_btn">Process New and Changed Files Only</button>
+              <button type="button" id="autopilot.dry_run_btn" class="btn btn-secondary" data-testid="autopilot.dry_run_btn">Preview Dry Run</button>
               <button type="button" id="autopilot.pause_btn" class="btn btn-secondary" data-testid="autopilot.pause_btn">Pause</button>
               <button type="button" id="autopilot.resume_btn" class="btn btn-secondary" data-testid="autopilot.resume_btn">Resume</button>
               <button type="button" id="autopilot.stop_btn" class="btn btn-danger" data-testid="autopilot.stop_btn">Stop</button>
@@ -160,10 +161,18 @@
               </div>
             </div>
 
+            <label class="field-label" for="setup.caption_language">Caption Language</label>
+            <select id="setup.caption_language" class="input" data-testid="setup.caption_language" aria-label="Caption Language">
+              <option value="en">English (en)</option>
+              <option value="es">Spanish (es)</option>
+              <option value="de">German (de)</option>
+            </select>
+
             <div class="check-row">
               <label><input id="setup.enable_whisper" type="checkbox" checked data-testid="setup.enable_whisper" aria-label="Enable Whisper video transcripts" /> Enable Whisper video transcripts</label>
               <label><input id="setup.write_exif" type="checkbox" data-testid="setup.write_exif" aria-label="Write inferred dates back into EXIF tags" /> Write inferred folder dates into EXIF metadata</label>
               <label><input id="setup.enable_lossless" type="checkbox" data-testid="setup.enable_lossless" aria-label="Optional 0%-loss JPEG optimize" /> Lossless JPEG Huffman optimize via jpegtran (0% quality loss)</label>
+              <label><input id="setup.merge_sidecars" type="checkbox" data-testid="setup.merge_sidecars" aria-label="Merge existing non-VaultPilot XMP sidecars safely via exiftool" /> Merge existing non-VaultPilot XMP sidecars safely</label>
             </div>
 
             <div class="btn-row">
@@ -198,6 +207,8 @@
             <div class="btn-row">
               <button type="button" id="pipeline.run_all" class="btn btn-primary" data-testid="pipeline.run_all">Run Full Pipeline</button>
               <button type="button" id="pipeline.run_diffs" class="btn btn-secondary" data-testid="pipeline.run_diffs">Process New and Changed Files Only</button>
+              <button type="button" id="pipeline.dry_run_btn" class="btn btn-secondary" data-testid="pipeline.dry_run_btn">Dry Run</button>
+              <button type="button" id="pipeline.undo_sidecars" class="btn btn-secondary" data-testid="pipeline.undo_sidecars">Remove Own Sidecars</button> <!-- noqa: 67 -->
               <button type="button" id="pipeline.pause" class="btn btn-secondary" data-testid="pipeline.pause">Pause</button>
               <button type="button" id="pipeline.resume" class="btn btn-secondary" data-testid="pipeline.resume">Resume</button>
               <button type="button" id="pipeline.retry_errors" class="btn btn-secondary" data-testid="pipeline.retry_errors">Retry Errors</button>
@@ -248,6 +259,16 @@
               <input id="immich.cloudflare_token" class="input" type="password" autocomplete="off" placeholder="eyJhIjoi..." data-testid="immich.cloudflare_token" aria-label="Cloudflare Tunnel Token" />
             </div>
 
+            <label class="field-label" for="immich.api_url">Immich Server URL (for caption sync)</label>
+            <input id="immich.api_url" class="input" type="text" placeholder="127.0.0.1:2283" data-testid="immich.api_url" aria-label="Immich Server URL" />
+
+            <label class="field-label" for="immich.api_key">Immich API Key (optional caption sync)</label>
+            <input id="immich.api_key" class="input" type="password" autocomplete="off" placeholder="Paste Immich API key" data-testid="immich.api_key" aria-label="Immich API Key" />
+
+            <div class="check-row">
+              <label><input id="immich.write_captions" type="checkbox" data-testid="immich.write_captions" aria-label="Push AI descriptions into Immich asset descriptions" /> Push AI descriptions into Immich asset descriptions</label>
+            </div>
+
             <div class="btn-row">
               <button type="button" id="immich.generate_compose" class="btn btn-secondary" data-testid="immich.generate_compose">Generate Compose</button>
               <button type="button" id="immich.start_stack" class="btn btn-primary" data-testid="immich.start_stack">Start Immich Server</button>
@@ -283,6 +304,7 @@
             </div>
             <div class="btn-row">
               <button type="button" id="storage.mirror_btn" class="btn btn-primary" data-testid="storage.mirror_btn">Copy Archive to Backup</button>
+              <button type="button" id="storage.verify_btn" class="btn btn-secondary" data-testid="storage.verify_btn">Verify Backup SHA-256</button>
             </div>
 
             <hr class="divider-line" />

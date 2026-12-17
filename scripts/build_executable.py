@@ -40,7 +40,22 @@ def build_bundle() -> int:
         "playwright",
     ]
     if sys.platform.startswith("linux"):
-        cmd.extend(["--hidden-import", "webview.platforms.gtk"])
+        cmd.extend(
+            [
+                "--hidden-import",
+                "webview.platforms.gtk",
+                "--hidden-import",
+                "gi",
+                "--hidden-import",
+                "gi.repository.Gtk",
+                "--hidden-import",
+                "gi.repository.WebKit2",
+                "--hidden-import",
+                "gi.repository.GLib",
+                "--collect-submodules",
+                "gi",
+            ]
+        )
     if icon_file.is_file():
         cmd.extend(["--icon", str(icon_file)])
     cmd.append(str(root / "main.py"))

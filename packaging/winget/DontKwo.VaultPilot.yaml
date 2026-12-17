@@ -1,0 +1,20 @@
+PackageIdentifier: DontKwo.VaultPilot
+PackageVersion: "0.4.0"
+PackageLocale: en-US
+Publisher: DontKwo
+PackageName: VaultPilot
+PackageUrl: https://github.com/DontKwo/vaultpilot
+License: MIT
+LicenseUrl: https://github.com/DontKwo/vaultpilot/blob/main/LICENSE
+ShortDescription: Local AI captioning, transcription, XMP sidecar enrichment, and Immich packaging for media archives.
+Installers:
+  - Architecture: x64
+    InstallerType: zip
+    NestedInstallerType: portable
+    NestedInstallerFiles:
+      - RelativeFilePath: VaultPilot\VaultPilot.exe
+        PortableCommandAlias: vaultpilot
+    InstallerUrl: https://github.com/DontKwo/vaultpilot/releases/download/v0.4.0/VaultPilot-Windows.zip
+    InstallerSha256: REPLACE_WITH_RELEASE_SHA256
+ManifestType: singleton
+ManifestVersion: 1.6.0

@@ -19,7 +19,7 @@ import urllib.request
 import pillow_heif
 from PIL import Image
 
-from vaultpilot.config import AppConfig, load_prompts
+from vaultpilot.config import CAPTION_LANGUAGE_PRESETS, AppConfig, load_prompts
 from vaultpilot.db import ArchiveDatabase, wait_if_paused_or_stopped
 from vaultpilot.tools import build_tool_env, resolve_tool
 
@@ -360,12 +360,24 @@ def call_ollama_vlm(
     return parse_vlm_json_object(content)
 
 
-def _render_user_prompt(template: str, rel_path: str, date_iso: str, people: list[str], transcript: str) -> str:
+def _render_user_prompt(
+    template: str,
+    rel_path: str,
+    date_iso: str,
+    people: list[str],
+    transcript: str,
+    language_name: str = "English",
+) -> str:
     # Substitute placeholders safely without interpreting JSON braces inside template.
+    has_lang_placeholder = "{language}" in template
     out = template.replace("{rel_path}", rel_path)
     out = out.replace("{date_iso}", date_iso or "unknown")
     out = out.replace("{people}", ", ".join(people) if people else "none")
-    return out.replace("{transcript}", (transcript[:1200] if transcript else "none"))
+    out = out.replace("{transcript}", (transcript[:1200] if transcript else "none"))
+    out = out.replace("{language}", language_name)
+    if not has_lang_placeholder:
+        out = f"{out}\nRespond in {language_name}; keep tags lowercase in {language_name}."
+    return out
 
 
 def run_stage4_vlm(
@@ -428,12 +440,14 @@ def run_stage4_vlm(
                     continue
                 imgs_b64 = [encode_image_resized_b64(fp, max_dim=cfg.vlm_max_dim) for fp in temp_frames]
 
+            language_name = CAPTION_LANGUAGE_PRESETS.get(cfg.caption_language, "English")
             user_prompt = _render_user_prompt(
                 prompts["user_prompt"],
                 rel_path=rel,
                 date_iso=str(row["date_iso"] or ""),
                 people=people,
                 transcript=str(row["transcript_text"] or ""),
+                language_name=language_name,
             )
             vlm_obj = call_ollama_vlm(
                 cfg.ollama_url,

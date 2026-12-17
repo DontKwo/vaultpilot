@@ -1,4 +1,7 @@
 """End-to-end pipeline and one-command Autopilot orchestrator shared by CLI and desktop GUI."""
+import json
+import logging
+import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -11,10 +14,91 @@ from vaultpilot.immich import (
     generate_immich_files,
     get_tailscale_status,
     start_immich_stack,
+    sync_captions_to_immich_api,
 )
-from vaultpilot.media_ops import run_stage0_audit, run_stage1_dates, run_stage2_dupes, run_stage5_xmp_and_fts
+from vaultpilot.media_ops import (
+    classify_media_type,
+    is_own_sidecar,
+    run_stage0_audit,
+    run_stage1_dates,
+    run_stage2_dupes,
+    run_stage5_xmp_and_fts,
+)
 from vaultpilot.preflight import apply_recommended_models, inspect_tools, run_auto_setup
 from vaultpilot.storage import evaluate_drive_health, mirror_archive_backup
+
+
+def preview_pipeline_dry_run(cfg: AppConfig) -> dict[str, Any]:
+    # Estimate files, sidecar writes, foreign skips/merges, and per-stage counts without modifying the archive.
+    if not cfg.archive_dir:
+        raise ValueError("archive_dir is required before dry run.")
+    archive_dir = Path(cfg.archive_dir)
+    if not archive_dir.is_dir():
+        return {"ok": False, "dry_run": True, "message": "Archive folder does not exist."}
+
+    pipeline_db_path = cfg.resolved_work_dir() / "pipeline.db"
+    existing_index: dict[str, dict[str, Any]] = {}
+    if pipeline_db_path.is_file():
+        existing_index = ArchiveDatabase(cfg.resolved_work_dir()).get_audit_index()
+
+    files_to_scan = 0
+    images_count = 0
+    videos_count = 0
+    sidecars_to_create = 0
+    foreign_sidecars_skipped = 0
+    foreign_sidecars_to_merge = 0
+    unchanged_cached = 0
+
+    for root, _, files in os.walk(archive_dir):
+        for fname in sorted(files):
+            full = Path(root) / fname
+            media_type = classify_media_type(full)
+            if media_type == "other":
+                continue
+            files_to_scan += 1
+            if media_type == "image":
+                images_count += 1
+            else:
+                videos_count += 1
+            rel = full.relative_to(archive_dir).as_posix()
+            cached = existing_index.get(rel)
+            try:
+                st = full.stat()
+                if cached and cached["size_bytes"] == st.st_size and cached["mtime_ns"] == st.st_mtime_ns:
+                    unchanged_cached += 1
+            except OSError as exc:
+                logging.getLogger(__name__).debug("Dry-run stat skipped for %s: %s", rel, exc)
+            sidecar_path = Path(f"{full}.xmp")
+            base_sidecar = full.with_suffix(".xmp")
+            has_foreign = (sidecar_path.is_file() and not is_own_sidecar(sidecar_path)) or (
+                base_sidecar.is_file() and not is_own_sidecar(base_sidecar)
+            )
+            if has_foreign:
+                if cfg.merge_existing_sidecars:
+                    foreign_sidecars_to_merge += 1
+                else:
+                    foreign_sidecars_skipped += 1
+            else:
+                sidecars_to_create += 1
+
+    new_or_changed = max(0, files_to_scan - unchanged_cached)
+    estimated_by_stage = {
+        "audit": new_or_changed,
+        "dates": new_or_changed,
+        "dupes": images_count,
+        "whisper": videos_count if cfg.enable_whisper else 0,
+        "vlm": new_or_changed,
+        "xmp": sidecars_to_create + foreign_sidecars_to_merge,
+    }
+    return {
+        "ok": True,
+        "dry_run": True,
+        "files_to_scan": files_to_scan,
+        "sidecars_to_create": sidecars_to_create,
+        "sidecars_skipped_foreign": foreign_sidecars_skipped,
+        "sidecars_to_merge": foreign_sidecars_to_merge,
+        "estimated_by_stage": estimated_by_stage,
+    }
 
 
 def run_full_pipeline(
@@ -78,9 +162,32 @@ def run_full_pipeline(
         if "xmp" in selected and not db.get_control().get("stop_requested"):
             db.set_control_stage("xmp")
             emit("Writing Stage 5 XMP sidecars and updating FTS5 search index...")
-            summary["xmp"] = run_stage5_xmp_and_fts(archive_dir, db, on_progress=emit)
+            summary["xmp"] = run_stage5_xmp_and_fts(
+                archive_dir,
+                db,
+                merge_foreign=cfg.merge_existing_sidecars,
+                on_progress=emit,
+            )
+            if cfg.write_immich_captions and cfg.immich_api_key.strip():
+                exportable = db.list_exportable_items(force_all=True)
+                api_items = []
+                for row in exportable:
+                    vlm_raw = json.loads(str(row.get("vlm_json") or "{}"))
+                    desc = "\n".join(
+                        p for p in (str(vlm_raw.get("summary", "")).strip(), str(vlm_raw.get("detailed_description", "")).strip()) if p
+                    )
+                    if desc:
+                        api_items.append({"rel_path": str(row["rel_path"]), "description": desc})
+                summary["immich_api"] = sync_captions_to_immich_api(
+                    cfg.immich_url,
+                    cfg.immich_api_key,
+                    api_items,
+                    on_progress=emit,
+                )
 
         db.set_control_stage("idle")
+        all_ok = all(not (isinstance(stage_out, dict) and stage_out.get("ok") is False) for stage_out in summary.values())
+        summary["ok"] = all_ok
         emit("Pipeline finished.")
         return summary
     except Exception:

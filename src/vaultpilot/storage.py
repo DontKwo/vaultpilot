@@ -239,74 +239,35 @@ def mirror_archive_backup(
 
     src_files = [item for item in src.rglob("*") if item.is_file()]
     total_files = len(src_files)
-    sys_name = platform.system().lower()
     copied = 0
     skipped = 0
-    robocopy_bin = resolve_tool("robocopy") if sys_name == "windows" else None
-    rsync_bin = resolve_tool("rsync")
 
     if on_progress:
         msg = f"Mirroring {total_files} files cleanly..." if redacted else f"Mirroring {total_files} files from {src} to {dst}..."
         on_progress(msg)
 
-    if robocopy_bin:
-        res = subprocess.run(
-            [robocopy_bin, str(src), str(dst), "/E", "/FFT", "/COPY:DAT", "/DCOPY:DAT", "/R:3", "/W:2", "/MT:8"],
-            capture_output=True,
-            text=True,
-            timeout=None,
-            check=False,
-            env=build_tool_env(),
-        )
-        ok = res.returncode <= 7
-        method = "robocopy"
-        for line in res.stdout.splitlines():
-            clean = line.strip()
-            if clean.startswith("Files :"):
-                parts = clean.split()
-                if len(parts) >= 5 and parts[3].isdigit() and parts[4].isdigit():
-                    copied = int(parts[3])
-                    skipped = int(parts[4])
-        if ok and copied == 0 and skipped == 0 and (res.returncode & 1):
-            copied = 1
-    elif rsync_bin:
-        res = subprocess.run(
-            [rsync_bin, "-avh", "--itemize-changes", f"{src}/", f"{dst}/"],
-            capture_output=True,
-            text=True,
-            timeout=None,
-            check=False,
-            env=build_tool_env(),
-        )
-        ok = res.returncode == 0
-        method = "rsync"
-        if ok:
-            changed_lines = [ln for ln in res.stdout.splitlines() if ln.startswith((">f", "cf", "<f"))]
-            copied = len(changed_lines)
-            skipped = max(0, total_files - copied)
-    else:
-        for idx, item in enumerate(src_files, start=1):
-            rel = item.relative_to(src)
-            target = dst / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            src_st = item.stat()
-            needs_copy = not target.exists()
-            if not needs_copy:
-                dst_st = target.stat()
-                needs_copy = dst_st.st_size != src_st.st_size or abs(dst_st.st_mtime - src_st.st_mtime) > 2.0
-            if needs_copy:
-                shutil.copy2(item, target)
-                copied += 1
-            else:
-                skipped += 1
-            if on_progress and idx % 200 == 0:
-                on_progress(f"Mirror copy: checked {idx}/{total_files} files ({copied} updated, {skipped} unchanged)...")
-        ok = True
-        method = "python_copy2"
+    for idx, item in enumerate(src_files, start=1):
+        rel = item.relative_to(src)
+        target = dst / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        src_st = item.stat()
+        needs_copy = not target.exists()
+        if not needs_copy:
+            dst_st = target.stat()
+            needs_copy = dst_st.st_size != src_st.st_size or abs(dst_st.st_mtime - src_st.st_mtime) > 2.0
+        if needs_copy:
+            shutil.copy2(item, target)
+            copied += 1
+        else:
+            skipped += 1
+        if on_progress and (idx % 200 == 0 or idx == total_files):
+            on_progress(f"Mirror copy: {idx}/{total_files} files ({copied} updated, {skipped} unchanged)...")
+    ok = True
+    method = "python_copy2"
 
     mismatches: list[str] = []
     verified = 0
-    if ok and verify_hashes:
+    if verify_hashes:
         if on_progress:
             on_progress(f"Verifying SHA-256 checksums across {total_files} mirrored files...")
         for idx, item in enumerate(src_files, start=1):
@@ -329,4 +290,53 @@ def mirror_archive_backup(
         "verified": verified,
         "mismatch_count": len(mismatches),
         "mismatches": [] if redacted else mismatches[:20],
+    }
+
+
+def verify_archive_backup(
+    source_dir: Path,
+    backup_dir: Path,
+    on_progress: Callable[[str], None] | None = None,
+    redacted: bool = False,
+) -> dict[str, Any]:
+    # Read-only SHA-256 comparison across source archive and backup folder reporting missing, different, and extra files.
+    src = source_dir.resolve()
+    dst = backup_dir.resolve()
+    if not src.is_dir():
+        return {"ok": False, "message": "Source archive folder does not exist."}
+    if not dst.is_dir():
+        return {"ok": False, "message": "Backup destination folder does not exist."}
+
+    src_map = {item.relative_to(src).as_posix(): item for item in src.rglob("*") if item.is_file()}
+    dst_map = {item.relative_to(dst).as_posix(): item for item in dst.rglob("*") if item.is_file()}
+
+    missing: list[str] = []
+    different: list[str] = []
+    extra = sorted(rel for rel in dst_map if rel not in src_map)
+    verified = 0
+
+    total_src = len(src_map)
+    for idx, (rel, src_file) in enumerate(sorted(src_map.items()), start=1):
+        dst_file = dst_map.get(rel)
+        if dst_file is None:
+            missing.append(rel)
+        elif _sha256_quick(src_file) != _sha256_quick(dst_file):
+            different.append(rel)
+        else:
+            verified += 1
+        if on_progress and (idx % 200 == 0 or idx == total_src):
+            on_progress(f"Backup verify: {idx}/{total_src} checked...")
+
+    ok = len(missing) == 0 and len(different) == 0 and len(extra) == 0
+    return {
+        "ok": ok,
+        "total_source": total_src,
+        "total_backup": len(dst_map),
+        "verified": verified,
+        "missing_count": len(missing),
+        "different_count": len(different),
+        "extra_count": len(extra),
+        "missing": [] if redacted else missing[:50],
+        "different": [] if redacted else different[:50],
+        "extra": [] if redacted else extra[:50],
     }
