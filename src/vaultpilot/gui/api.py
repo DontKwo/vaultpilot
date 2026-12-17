@@ -31,7 +31,8 @@ from vaultpilot.immich import (
     probe_immich_health,
     start_immich_stack,
 )
-from vaultpilot.orchestrator import run_autopilot, run_diff_sync, run_full_pipeline
+from vaultpilot.media_ops import remove_own_sidecars
+from vaultpilot.orchestrator import preview_pipeline_dry_run, run_autopilot, run_diff_sync, run_full_pipeline
 from vaultpilot.preflight import (
     apply_recommended_models,
     execute_install_step,
@@ -43,6 +44,7 @@ from vaultpilot.storage import (
     evaluate_drive_health,
     execute_format_volume,
     mirror_archive_backup,
+    verify_archive_backup,
 )
 from vaultpilot.supervisor import (
     apply_control_action,
@@ -51,7 +53,7 @@ from vaultpilot.supervisor import (
 )
 
 _PROBE_TTL_SEC = 15.0
-_SECRET_FIELDS = ("cloudflare_tunnel_token", "immich_pg_dsn")
+_SECRET_FIELDS = ("cloudflare_tunnel_token", "immich_pg_dsn", "immich_api_key")
 
 
 def _public_config(cfg: AppConfig) -> dict[str, Any]:
@@ -377,6 +379,52 @@ class VaultPilotApi:
                 verify_hashes=verify_hashes,
                 on_progress=lambda m: self._append_log("storage", m),
             ),
+        )
+
+    def verify_backup(self, backup_dir: str, redacted: bool = False) -> dict[str, Any]:
+        # Verify backup drive matches archive SHA-256 hashes inside non-blocking worker thread.
+        cfg = load_config(self._config_path)
+        if not cfg.archive_dir or not backup_dir:
+            return {"ok": False, "message": "Both archive folder and backup folder are required."}
+        return self._launch_worker(
+            "storage",
+            lambda: verify_archive_backup(
+                Path(cfg.archive_dir),
+                Path(backup_dir),
+                on_progress=lambda m: self._append_log("storage", m),
+                redacted=redacted,
+            ),
+        )
+
+    def preview_dry_run(self, payload: dict[str, Any] | None = None, channel: str = "autopilot") -> dict[str, Any]:
+        # Compute read-only dry-run estimate without modifying archive files or sidecars.
+        cfg = load_config(self._config_path)
+        if payload:
+            filtered = {k: v for k, v in payload.items() if not (k in _SECRET_FIELDS and not str(v).strip())}
+            apply_config_updates(cfg, filtered)
+        if not cfg.archive_dir:
+            return {"ok": False, "message": "Select an Archive Folder first before previewing."}
+        plan = preview_pipeline_dry_run(cfg)
+        est = plan.get("estimated_by_stage", {})
+        target_ch = channel if channel in {"autopilot", "pipeline"} else "autopilot"
+        self._append_log(
+            target_ch,
+            f"Dry Run Plan: files={plan.get('files_to_scan', 0)}, vlm={est.get('vlm', 0)}, "
+            f"create_xmp={plan.get('sidecars_to_create', 0)}, merge_xmp={plan.get('sidecars_to_merge', 0)}",
+        )
+        return plan
+
+    def remove_sidecars(self, dry_run: bool = False) -> dict[str, Any]:
+        # Remove only VaultPilot-created XMP sidecars and tracked SRT subtitles cleanly.
+        cfg = load_config(self._config_path)
+        if not cfg.archive_dir:
+            return {"ok": False, "message": "Set target archive directory first."}
+        db = ArchiveDatabase(cfg.resolved_work_dir())
+        return remove_own_sidecars(
+            Path(cfg.archive_dir),
+            db,
+            dry_run=dry_run,
+            on_progress=lambda m: self._append_log("pipeline", m),
         )
 
     def toggle_supervisor_bridge(self, port: int = 8765) -> dict[str, Any]:

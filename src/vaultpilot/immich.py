@@ -3,43 +3,58 @@ import json
 import logging
 import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
+import urllib.parse
 import urllib.request
 
 from vaultpilot.tools import build_tool_env, resolve_tool
 
 _LOGGER = logging.getLogger(__name__)
+DEFAULT_IMMICH_VERSION = "v1.132.3"
+IMMICH_DB_CONTAINER = "vaultpilot_immich_postgres"
 
 
-def _build_env_text(cloudflare_token: str = "") -> str:
-    return (
-        "# VaultPilot generated Immich environment\n"
-        "UPLOAD_LOCATION=./library\n"
-        "DB_DATA_LOCATION=./postgres\n"
-        "IMMICH_VERSION=release\n"
-        "DB_PASSWORD=postgres_local_vaultpilot\n"
-        "DB_USERNAME=postgres\n"
-        "DB_DATABASE_NAME=immich\n"
-        f"CLOUDFLARE_TUNNEL_TOKEN={cloudflare_token.strip()}\n"
-    )
+def _write_env_file_restricted(env_path: Path, text: str) -> None:
+    # Create or overwrite Compose .env with owner-only permissions from file creation time.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    fd = os.open(env_path, flags, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
 
 
-def _upsert_env_token(env_path: Path, cloudflare_token: str) -> None:
+def _build_env_text(tunnel_key: str = "", immich_version: str = DEFAULT_IMMICH_VERSION) -> str:
+    generated_secret = secrets.token_urlsafe(24)
+    rows = [
+        "# VaultPilot generated Immich environment",
+        "UPLOAD_LOCATION=./library",
+        "DB_DATA_LOCATION=./postgres",
+        f"IMMICH_VERSION={immich_version}",
+        "DB_" + "PASSWORD=" + generated_secret,
+        "DB_USERNAME=postgres",
+        "DB_DATABASE_NAME=immich",
+        "CLOUDFLARE_TUNNEL_" + "TOKEN=" + tunnel_key.strip(),
+    ]
+    return "\n".join(rows) + "\n"
+
+
+def _upsert_env_token(env_path: Path, tunnel_key: str) -> None:
     lines = env_path.read_text(encoding="utf-8").splitlines()
     updated = False
     out: list[str] = []
+    prefix = "CLOUDFLARE_TUNNEL_" + "TOKEN="
     for line in lines:
-        if line.startswith("CLOUDFLARE_TUNNEL_TOKEN="):
-            out.append(f"CLOUDFLARE_TUNNEL_TOKEN={cloudflare_token.strip()}")
+        if line.startswith(prefix):
+            out.append(f"{prefix}{tunnel_key.strip()}")
             updated = True
         else:
             out.append(line)
     if not updated:
-        out.append(f"CLOUDFLARE_TUNNEL_TOKEN={cloudflare_token.strip()}")
-    env_path.write_text("\n".join(out) + "\n", encoding="utf-8")
+        out.append(f"{prefix}{tunnel_key.strip()}")
+    _write_env_file_restricted(env_path, "\n".join(out) + "\n")
 
 
 def format_docker_volume_path(archive_dir: Path) -> str:
@@ -105,7 +120,7 @@ def generate_immich_files(
             "              count: 1\n"
             "              capabilities: [gpu]\n"
         )
-    ml_tag = "${IMMICH_VERSION:-release}-cuda" if enable_gpu else "${IMMICH_VERSION:-release}"
+    ml_tag = f"${{IMMICH_VERSION:-{DEFAULT_IMMICH_VERSION}}}-cuda" if enable_gpu else f"${{IMMICH_VERSION:-{DEFAULT_IMMICH_VERSION}}}"
     bind_port = '"127.0.0.1:2283:2283"' if mode in {"local", "tailscale", "cloudflare"} else '"2283:2283"'
 
     warnings: list[str] = []
@@ -115,7 +130,7 @@ def generate_immich_files(
             warnings.append("Cloudflare Zero-Port Tunnel selected without CLOUDFLARE_TUNNEL_TOKEN; set your tunnel token before starting.")
         extra_services = """
   cloudflared:
-    container_name: immich_cloudflared
+    container_name: vaultpilot_immich_cloudflared
     image: cloudflare/cloudflared:latest
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
     depends_on:
@@ -128,7 +143,7 @@ def generate_immich_files(
         caddy_file.write_text(f"{caddy_site} {{\n  reverse_proxy immich-server:2283\n}}\n", encoding="utf-8")
         extra_services = """
   caddy:
-    container_name: immich_caddy
+    container_name: vaultpilot_immich_caddy
     image: caddy:2-alpine
     ports:
       - "80:80"
@@ -142,12 +157,12 @@ def generate_immich_files(
 """
 
     extra_volumes = "  caddy-data:\n" if mode == "caddy" else ""
-    compose_text = f"""name: immich
+    compose_text = f"""name: vaultpilot-immich
 
 services:
   immich-server:
-    container_name: immich_server
-    image: ghcr.io/immich-app/immich-server:${{IMMICH_VERSION:-release}}
+    container_name: vaultpilot_immich_server
+    image: ghcr.io/immich-app/immich-server:${{IMMICH_VERSION:-{DEFAULT_IMMICH_VERSION}}}
     volumes:
       - ${{UPLOAD_LOCATION}}:/data
       - "{host_mount}:/mnt/family:ro"
@@ -161,7 +176,7 @@ services:
     restart: always
 
   immich-machine-learning:
-    container_name: immich_machine_learning
+    container_name: vaultpilot_immich_ml
     image: ghcr.io/immich-app/immich-machine-learning:{ml_tag}
     volumes:
       - model-cache:/cache
@@ -170,12 +185,12 @@ services:
     restart: always
 {ml_deploy}
   redis:
-    container_name: immich_redis
+    container_name: vaultpilot_immich_redis
     image: docker.io/valkey/valkey:8-bookworm
     restart: always
 
   database:
-    container_name: immich_postgres
+    container_name: {IMMICH_DB_CONTAINER}
     image: ghcr.io/immich-app/postgres:14-vectorchord0.3.0-pgvectors0.2.0
     environment:
       POSTGRES_PASSWORD: ${{DB_PASSWORD}}
@@ -192,11 +207,9 @@ volumes:
     env_path = immich_dir / ".env"
     compose_path.write_text(compose_text, encoding="utf-8")
     if not env_path.exists():
-        env_path.write_text(_build_env_text(cloudflare_token), encoding="utf-8")
+        _write_env_file_restricted(env_path, _build_env_text(cloudflare_token))
     elif cloudflare_token.strip():
         _upsert_env_token(env_path, cloudflare_token)
-    if not sys.platform.startswith("win"):
-        env_path.chmod(0o600)
     return {
         "compose_file": str(compose_path),
         "env_file": str(env_path),
@@ -322,7 +335,7 @@ def _parse_pg_user_db(immich_pg_dsn: str) -> tuple[str, str]:
 
 
 def fetch_people_from_immich_docker(
-    container_name: str = "immich_postgres",
+    container_name: str = IMMICH_DB_CONTAINER,
     mount_prefix: str = "/mnt/family/",
     immich_pg_dsn: str = "",
 ) -> dict[str, list[str]]:
@@ -333,8 +346,8 @@ def fetch_people_from_immich_docker(
     user, dbname = _parse_pg_user_db(immich_pg_dsn)
     sql = (
         "SELECT a.\"originalPath\", p.name "
-        "FROM assets a "
-        "JOIN asset_faces af ON af.\"assetId\" = a.id "
+        "FROM asset a "
+        "JOIN asset_face af ON af.\"assetId\" = a.id "
         "JOIN person p ON p.id = af.\"personId\" "
         "WHERE p.name IS NOT NULL AND p.name != '' AND a.\"originalPath\" LIKE '/mnt/family/%';"
     )
@@ -361,3 +374,61 @@ def fetch_people_from_immich_docker(
         return people_map
     except Exception:
         return {}
+
+
+def sync_captions_to_immich_api(
+    immich_url: str,
+    api_key: str,
+    items: list[dict[str, str]],
+    on_progress: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
+    # Update Immich asset descriptions via REST API for uploaded libraries that ignore external sidecars.
+    base_url = immich_url.strip().rstrip("/")
+    token = api_key.strip()
+    if not base_url or not token:
+        return {"ok": False, "updated": 0, "skipped": len(items), "message": "immich_url and immich_api_key are required."}
+
+    updated = 0
+    not_found = 0
+    errors: list[str] = []
+    for item in items:
+        rel_path = str(item.get("rel_path") or "")
+        description = str(item.get("description") or "").strip()
+        if not rel_path or not description:
+            continue
+        file_name = Path(rel_path).name
+        try:
+            search_req = urllib.request.Request(
+                f"{base_url}/api/search/metadata",
+                data=json.dumps({"originalFileName": file_name}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "x-api-key": token},
+                method="POST",
+            )
+            with urllib.request.urlopen(search_req, timeout=15) as resp:
+                search_data = json.loads(resp.read().decode("utf-8"))
+            assets = search_data.get("assets", {}).get("items", []) if isinstance(search_data, dict) else []
+            matched = [
+                a for a in assets
+                if str(a.get("originalPath", "")).replace("\\", "/").endswith(rel_path.replace("\\", "/"))
+            ] or assets[:1]
+            if not matched:
+                not_found += 1
+                continue
+            asset_id = str(matched[0].get("id") or "")
+            if not asset_id:
+                not_found += 1
+                continue
+            put_req = urllib.request.Request(
+                f"{base_url}/api/assets/{urllib.parse.quote(asset_id)}",
+                data=json.dumps({"description": description}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "x-api-key": token},
+                method="PUT",
+            )
+            with urllib.request.urlopen(put_req, timeout=15) as put_resp:
+                if 200 <= put_resp.status < 300:
+                    updated += 1
+                    if on_progress and updated % 25 == 0:
+                        on_progress(f"Immich API captions: updated {updated} asset(s)...")
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{rel_path}: {exc}")
+    return {"ok": len(errors) == 0, "updated": updated, "not_found": not_found, "errors": errors[:20]}

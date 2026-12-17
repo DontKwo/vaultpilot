@@ -22,10 +22,16 @@
     if (window.pywebview && window.pywebview.api && typeof window.pywebview.api[method] === "function") {
       return await window.pywebview.api[method](...(params || []));
     }
+    const tokenEl = document.querySelector('meta[name="vaultpilot-token"]');
+    const apiToken = tokenEl ? String(tokenEl.getAttribute("content") || "") : "";
     try {
+      const headers = { "Content-Type": "application/json" };
+      if (apiToken) {
+        headers["X-VaultPilot-Token"] = apiToken;
+      }
       const resp = await fetch("/api/" + method, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: headers,
         body: JSON.stringify({ params: params || [] })
       });
       if (!resp.ok) {
@@ -53,6 +59,7 @@
       const active = btn.dataset.tab === tabName;
       btn.classList.toggle("active", active);
       btn.setAttribute("aria-selected", active ? "true" : "false");
+      btn.setAttribute("tabindex", active ? "0" : "-1");
     });
     document.querySelectorAll(".panel").forEach((panel) => {
       panel.classList.toggle("active", panel.id === "tab-" + tabName);
@@ -308,13 +315,19 @@
     setInputUnlessFocused("immich.domain", cfg.immich_domain || "");
     setInputUnlessFocused("immich.cloudflare_token", cfg.cloudflare_tunnel_token || "");
     byId("immich.cloudflare_token").placeholder = cfg.cloudflare_tunnel_token_set ? "Token saved. Type a new one to replace it." : "Paste tunnel token";
+    setInputUnlessFocused("immich.api_url", cfg.immich_url || "");
+    setInputUnlessFocused("immich.api_key", cfg.immich_api_key || "");
+    byId("immich.api_key").placeholder = cfg.immich_api_key_set ? "API key saved. Type a new one to replace it." : "Paste Immich API key";
+    byId("immich.write_captions").checked = Boolean(cfg.write_immich_captions);
     setInputUnlessFocused("storage.backup_dir", cfg.backup_dir || "");
     setInputUnlessFocused("autopilot.backup_dir", cfg.backup_dir || "");
     setInputUnlessFocused("setup.vlm_model", cfg.vlm_model || "qwen3-vl:4b");
     setInputUnlessFocused("setup.whisper_model", cfg.whisper_model || "large-v3-turbo");
+    setInputUnlessFocused("setup.caption_language", cfg.caption_language || "en");
     byId("setup.enable_whisper").checked = cfg.enable_whisper !== false;
     byId("setup.write_exif").checked = Boolean(cfg.write_exif_dates);
     byId("setup.enable_lossless").checked = Boolean(cfg.enable_lossless_jpeg);
+    byId("setup.merge_sidecars").checked = Boolean(cfg.merge_existing_sidecars);
     byId("autopilot.include_immich").checked = cfg.autopilot_include_immich !== false;
     byId("autopilot.include_backup").checked = Boolean(cfg.auto_mirror_backup);
 
@@ -349,12 +362,17 @@
       immich_access_mode: accMode,
       immich_domain: byId("immich.domain").value.trim(),
       cloudflare_tunnel_token: byId("immich.cloudflare_token").value.trim(),
+      immich_url: byId("immich.api_url").value.trim(),
+      immich_api_key: byId("immich.api_key").value.trim(),
+      write_immich_captions: byId("immich.write_captions").checked,
       backup_dir: backDir,
       vlm_model: byId("setup.vlm_model").value.trim(),
       whisper_model: byId("setup.whisper_model").value.trim(),
+      caption_language: byId("setup.caption_language").value,
       enable_whisper: byId("setup.enable_whisper").checked,
       write_exif_dates: byId("setup.write_exif").checked,
       enable_lossless_jpeg: byId("setup.enable_lossless").checked,
+      merge_existing_sidecars: byId("setup.merge_sidecars").checked,
       autopilot_include_immich: byId("autopilot.include_immich").checked,
       auto_mirror_backup: byId("autopilot.include_backup").checked
     };
@@ -391,7 +409,10 @@
       if (item.media_type === "image") {
         thumb.alt = "";
         thumb.loading = "lazy";
-        thumb.src = `/thumb?rel=${encodeURIComponent(item.rel_path || "")}`;
+        const tokenEl = document.querySelector('meta[name="vaultpilot-token"]');
+        const apiToken = tokenEl ? String(tokenEl.getAttribute("content") || "") : "";
+        const tokenParam = apiToken ? `&token=${encodeURIComponent(apiToken)}` : "";
+        thumb.src = `/thumb?rel=${encodeURIComponent(item.rel_path || "")}${tokenParam}`;
         thumb.addEventListener("error", () => { thumb.style.visibility = "hidden"; });
       } else {
         thumb.classList.add("result-thumb-empty");
@@ -464,8 +485,27 @@
       await callApi("save_settings", [{ ui_theme: next }]);
     });
 
-    document.querySelectorAll(".tab-btn").forEach((btn) => {
+    const tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
+    tabButtons.forEach((btn, idx) => {
       btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+      btn.addEventListener("keydown", (ev) => {
+        let nextIdx = -1;
+        if (ev.key === "ArrowRight") {
+          nextIdx = (idx + 1) % tabButtons.length;
+        } else if (ev.key === "ArrowLeft") {
+          nextIdx = (idx - 1 + tabButtons.length) % tabButtons.length;
+        } else if (ev.key === "Home") {
+          nextIdx = 0;
+        } else if (ev.key === "End") {
+          nextIdx = tabButtons.length - 1;
+        }
+        if (nextIdx >= 0) {
+          ev.preventDefault();
+          const targetBtn = tabButtons[nextIdx];
+          switchTab(targetBtn.dataset.tab);
+          targetBtn.focus();
+        }
+      });
     });
 
     byId("autopilot.source_mode").addEventListener("change", (ev) => {
@@ -525,6 +565,20 @@
         true
       ]);
       showBanner(res.ok ? "Incremental diff sync started (new, renamed, metadata, and face updates)." : (res.message || "Could not start diff sync."), !res.ok);
+    });
+    byId("autopilot.dry_run_btn").addEventListener("click", async () => {
+      const res = await callApi("preview_dry_run", [gatherSettingsPayload(true), "autopilot"]);
+      if (res.ok) {
+        const est = res.estimated_by_stage || {};
+        byId("autopilot-logs").textContent = [
+          "Dry Run Plan (no files modified):",
+          `Files To Scan: ${res.files_to_scan || 0} | Audit/Dates/VLM Needed: ${est.vlm || 0}`,
+          `Sidecars To Create: ${res.sidecars_to_create || 0} | Merge: ${res.sidecars_to_merge || 0} | Foreign Kept: ${res.sidecars_skipped_foreign || 0}`
+        ].join("\n");
+        showBanner(`Dry run: ${res.files_to_scan || 0} media files (${est.vlm || 0} needing VLM).`, false);
+      } else {
+        showBanner(res.message || "Dry run failed.", true);
+      }
     });
     byId("autopilot.pause_btn").addEventListener("click", async () => {
       await callApi("control_pipeline", ["pause"]);
@@ -589,6 +643,34 @@
       const res = await callApi("start_diff_sync", ["pipeline", false, true]);
       showBanner(res.ok ? "Diff sync started (new, renamed, metadata, and face updates)." : (res.message || "Could not start diff sync."), !res.ok);
     });
+    byId("pipeline.dry_run_btn").addEventListener("click", async () => {
+      const res = await callApi("preview_dry_run", [gatherSettingsPayload(false), "pipeline"]);
+      if (res.ok) {
+        const est = res.estimated_by_stage || {};
+        byId("pipeline-logs").textContent = [
+          "Dry Run Plan (no files modified):",
+          `Files To Scan: ${res.files_to_scan || 0} | Audit/Dates/VLM Needed: ${est.vlm || 0}`,
+          `Sidecars To Create: ${res.sidecars_to_create || 0} | Merge: ${res.sidecars_to_merge || 0} | Foreign Kept: ${res.sidecars_skipped_foreign || 0}`
+        ].join("\n");
+        showBanner(`Dry run: ${res.files_to_scan || 0} media files.`, false);
+      } else {
+        showBanner(res.message || "Dry run failed.", true);
+      }
+    });
+    byId("pipeline.undo_sidecars").addEventListener("click", async () => {
+      if (!window.confirm("Remove VaultPilot XMP sidecars? Foreign XMP files stay untouched.")) {
+        return;
+      }
+      const res = await callApi("remove_sidecars", [false]);
+      if (res.ok) {
+        const removedTotal = (res.xmp_removed || 0) + (res.srt_removed || 0);
+        byId("pipeline-logs").textContent = `Removed ${res.xmp_removed || 0} .xmp and ${res.srt_removed || 0} .srt file(s); kept ${res.foreign_skipped || 0} foreign sidecar(s).`;
+        showBanner(`Removed ${removedTotal} VaultPilot sidecar(s).`, false);
+        await pollLogs();
+      } else {
+        showBanner(res.message || "Sidecar removal failed.", true);
+      }
+    });
     byId("pipeline.pause").addEventListener("click", async () => {
       await callApi("control_pipeline", ["pause"]);
       showBanner("Pipeline pause requested.", false);
@@ -639,6 +721,12 @@
       await callApi("save_settings", [{ backup_dir: backupDir }]);
       const res = await callApi("mirror_backup", [backupDir, verify]);
       showBanner(res.ok ? "Backup mirror started in background..." : (res.message || "Mirror failed."), !res.ok);
+    });
+    byId("storage.verify_btn").addEventListener("click", async () => {
+      const backupDir = byId("storage.backup_dir").value.trim();
+      const res = await callApi("verify_backup", [backupDir, false]);
+      showBanner(res.ok ? "Backup SHA-256 verification started in background..." : (res.message || "Verification failed."), !res.ok);
+      await pollLogs();
     });
     byId("storage.format_preview").addEventListener("click", async () => {
       const drive = byId("storage.format_drive").value.trim();

@@ -23,18 +23,25 @@ Known metadata:
 - Date: {date_iso}
 - Named people detected: {people}
 - Video speech transcript excerpt: {transcript}
+- Output language: {language}
 
 Return ONLY a JSON object with these exact keys:
 {
-  "summary": "1 to 2 clear sentences naming any known people, main action, objects, and setting.",
-  "detailed_description": "Detailed factual description of foreground/background objects, clothing, vehicles, decor, lighting, weather, and activities.",
+  "summary": "1 to 2 clear sentences in {language} naming any known people, main action, objects, and setting.",
+  "detailed_description": "Detailed factual description in {language} of foreground/background objects, clothing, vehicles, decor, lighting, weather, and activities.",
   "ocr_text": ["exact readable text from signs, banners, shirts, photo stamps, or cake writing"],
-  "tags": ["10 to 25 lowercase single/two-word search keywords"],
+  "tags": ["10 to 25 lowercase single/two-word search keywords in {language}"],
   "setting": "indoor | outdoor | mixed | screen_or_scan",
   "event_type": "everyday | birthday | holiday | wedding | vacation | school | sports | portrait | unknown"
 }"""
 
 REQUIRED_PROMPT_PLACEHOLDERS = ("{rel_path}", "{date_iso}", "{people}", "{transcript}")
+
+CAPTION_LANGUAGE_PRESETS: dict[str, str] = {
+    "en": "English",
+    "es": "Spanish",
+    "de": "German",
+}
 
 
 @dataclass
@@ -63,6 +70,12 @@ class AppConfig:
     autopilot_include_immich: bool = True
     prompts_file: str = ""
     ui_theme: str = "system"
+    caption_language: str = "en"
+    merge_existing_sidecars: bool = False
+    immich_url: str = "http://127.0.0.1:2283"
+    immich_api_key: str = ""
+    write_immich_captions: bool = False
+    allowed_hosts: str = ""
 
     def resolved_work_dir(self) -> Path:
         # Return SSD working directory defaulting to ~/.vaultpilot/work.
@@ -143,6 +156,16 @@ def apply_config_updates(cfg: AppConfig, updates: dict[str, Any]) -> AppConfig:
             if str(value) not in {"system", "light", "dark"}:
                 raise ValueError("ui_theme must be system, light or dark")
             cfg.ui_theme = str(value)
+        elif key == "caption_language":
+            lang_code = str(value).strip().lower() or "en"
+            if lang_code not in CAPTION_LANGUAGE_PRESETS:
+                raise ValueError(f"caption_language must be one of: {', '.join(sorted(CAPTION_LANGUAGE_PRESETS))}")
+            cfg.caption_language = lang_code
+        elif key == "immich_url":
+            immich_url = str(value).strip()
+            if immich_url and not immich_url.startswith(("http://", "https://")):
+                raise ValueError("immich_url must start with http:// or https://")
+            cfg.immich_url = immich_url or "http://127.0.0.1:2283"
         elif isinstance(getattr(cfg, key), bool):
             setattr(cfg, key, bool(value))
         else:

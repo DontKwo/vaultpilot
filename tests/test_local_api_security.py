@@ -28,17 +28,22 @@ def _status(url: str, headers: dict[str, str], body: bytes | None) -> int:
         ({"Origin": "https://evil.example"}, 403),
         ({"Host": "attacker-rebind.example:80"}, 403),
         ({"Sec-Fetch-Site": "cross-site"}, 403),
+        ({"X-VaultPilot-Token": "wrong-token"}, 403),
         ({"Content-Type": "text/plain"}, 415),
     ],
 )
 def test_gui_api_accepts_only_same_origin_json(tmp_path: Path, extra: dict[str, str], expected: int) -> None:
     cfg_path = tmp_path / "config.yaml"
     save_config(AppConfig(work_dir=str(tmp_path / "work")), cfg_path)
-    server, url, _ = start_local_server(config_path=cfg_path)
+    server, url, api = start_local_server(config_path=cfg_path)
+    token_header = {"X-VaultPilot-Token": str(getattr(api, "api_token", ""))}
     try:
-        assert _status(f"{url}/api/search_archive", {**_JSON, **extra}, b'{"params": ["", 5]}') == expected
-        if expected == 403:
+        headers = {**_JSON, **token_header, **extra}
+        assert _status(f"{url}/api/search_archive", headers, b'{"params": ["", 5]}') == expected
+        if expected == 403 and "X-VaultPilot-Token" not in extra:
             assert _status(f"{url}/", extra, None) == 403
+        # Missing API token on /api/* is always refused
+        assert _status(f"{url}/api/search_archive", _JSON, b'{"params": ["", 5]}') == 403
     finally:
         server.shutdown()
 

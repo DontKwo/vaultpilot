@@ -6,13 +6,20 @@ import sys
 import time
 
 from vaultpilot import __version__
-from vaultpilot.config import AppConfig, load_config, load_prompts, reset_prompts, save_config, save_prompts
+from vaultpilot.config import CAPTION_LANGUAGE_PRESETS, AppConfig, load_config, load_prompts, reset_prompts, save_config, save_prompts
 from vaultpilot.db import ArchiveDatabase
 from vaultpilot.gui.server import capture_screenshot, launch_desktop_gui, run_self_test, start_local_server
 from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, start_immich_stack
-from vaultpilot.orchestrator import run_autopilot, run_diff_sync, run_full_pipeline
+from vaultpilot.media_ops import remove_own_sidecars
+from vaultpilot.orchestrator import preview_pipeline_dry_run, run_autopilot, run_diff_sync, run_full_pipeline
 from vaultpilot.preflight import apply_recommended_models, execute_install_step, inspect_tools, run_auto_setup
-from vaultpilot.storage import build_format_plan, evaluate_drive_health, execute_format_volume, mirror_archive_backup
+from vaultpilot.storage import (
+    build_format_plan,
+    evaluate_drive_health,
+    execute_format_volume,
+    mirror_archive_backup,
+    verify_archive_backup,
+)
 from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge
 
 
@@ -36,6 +43,10 @@ def _cmd_autopilot(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | No
         cfg.write_exif_dates = True
     if args.auto_models:
         apply_recommended_models(cfg)
+    if args.dry_run:
+        preview = preview_pipeline_dry_run(cfg)
+        print(json.dumps(preview, indent=2))
+        return 0 if preview.get("ok") else 1
     save_config(cfg, cfg_path)
     result = run_autopilot(
         cfg,
@@ -75,6 +86,18 @@ def _cmd_configure(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | No
         cfg.write_exif_dates = True
     if args.auto_models:
         apply_recommended_models(cfg)
+    if getattr(args, "language", ""):
+        cfg.caption_language = args.language
+    if getattr(args, "merge_sidecars", False):
+        cfg.merge_existing_sidecars = True
+    if getattr(args, "immich_url", ""):
+        cfg.immich_url = args.immich_url
+    if getattr(args, "immich_api_key", ""):
+        cfg.immich_api_key = args.immich_api_key
+    if getattr(args, "write_immich_captions", False):
+        cfg.write_immich_captions = True
+    if getattr(args, "allowed_hosts", ""):
+        cfg.allowed_hosts = args.allowed_hosts
     saved = save_config(cfg, cfg_path)
     print(
         json.dumps(
@@ -131,11 +154,24 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) ->
         cfg.source_mode = args.source
     if args.rclone_remote:
         cfg.rclone_remote = args.rclone_remote
+    if getattr(args, "language", ""):
+        cfg.caption_language = args.language
+    if getattr(args, "merge_sidecars", False):
+        cfg.merge_existing_sidecars = True
+    if getattr(args, "write_immich_captions", False):
+        cfg.write_immich_captions = True
+    if getattr(args, "dry_run", False):
+        preview = preview_pipeline_dry_run(cfg)
+        print(json.dumps(preview, indent=2))
+        return 0 if preview.get("ok") else 1
     save_config(cfg, cfg_path)
     stages = args.stages.split(",") if args.stages else None
     result = run_full_pipeline(cfg, stages=stages, write_exif=bool(args.write_exif), on_event=print)
     print(json.dumps(result, indent=2))
-    return 0
+    has_failure = result.get("ok") is False or any(
+        isinstance(stage_out, dict) and stage_out.get("ok") is False for stage_out in result.values()
+    )
+    return 1 if has_failure else 0
 
 
 def _cmd_sync_diffs(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
@@ -222,6 +258,26 @@ def _cmd_storage(cfg: AppConfig, args: argparse.Namespace) -> int:
         res = mirror_archive_backup(src, dst, verify_hashes=bool(args.verify), on_progress=print, redacted=bool(args.redacted))
         print(json.dumps(res, indent=2))
         return 0 if res.get("ok") else 1
+    if args.st_cmd == "verify":
+        src = Path(args.source or cfg.archive_dir)
+        dst = Path(args.dest or cfg.backup_dir)
+        res = verify_archive_backup(src, dst, on_progress=print, redacted=bool(args.redacted))
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
+    return 1
+
+
+def _cmd_sidecars(cfg: AppConfig, args: argparse.Namespace) -> int:
+    # Remove only VaultPilot-created XMP sidecars and tracked SRT transcripts cleanly.
+    if args.sc_cmd == "remove":
+        archive_raw = args.archive or cfg.archive_dir
+        if not archive_raw:
+            print(json.dumps({"ok": False, "message": "Provide --archive or configure archive_dir first."}))
+            return 1
+        db = ArchiveDatabase(cfg.resolved_work_dir())
+        res = remove_own_sidecars(Path(archive_raw), db, dry_run=bool(args.dry_run), on_progress=print)
+        print(json.dumps(res, indent=2))
+        return 0 if res.get("ok") else 1
     return 1
 
 
@@ -272,7 +328,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"vaultpilot {__version__}")
     parser.add_argument("--self-test", action="store_true", help="Run GUI/API self-test and exit")
     parser.add_argument("--screenshot", type=str, default=None, help="Capture GUI screenshot to PNG path")
-    parser.add_argument("--headless", action="store_true", help="Serve web dashboard on localhost without PyWebView")
+    parser.add_argument("--headless", action="store_true", help="Serve web dashboard over HTTP without PyWebView")
+    parser.add_argument("--host", type=str, default="127.0.0.1", help="Bind host for --headless (use 0.0.0.0 in Docker)")
     parser.add_argument("--port", type=int, default=0, help="Port for --headless (0 picks a free port)")
 
     sub = parser.add_subparsers(dest="command")
@@ -291,6 +348,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_auto.add_argument("--skip-immich", action="store_true")
     p_auto.add_argument("--skip-backup", action="store_true")
     p_auto.add_argument("--auto-models", action="store_true", help="Apply hardware VRAM model sizing automatically")
+    p_auto.add_argument("--dry-run", action="store_true", help="Preview estimated changes without writing files")
     p_auto.add_argument("--redacted", action="store_true", help="Suppress mismatch filename lists from JSON output for agent safety")
 
     p_cfg = sub.add_parser("configure", help="Write VaultPilot config settings without scanning media files")
@@ -305,6 +363,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg.add_argument("--cloudflare-token", type=str, default="")
     p_cfg.add_argument("--write-exif", action="store_true")
     p_cfg.add_argument("--auto-models", action="store_true")
+    p_cfg.add_argument("--language", choices=sorted(CAPTION_LANGUAGE_PRESETS), default="")
+    p_cfg.add_argument("--merge-sidecars", action="store_true")
+    p_cfg.add_argument("--immich-url", type=str, default="")
+    p_cfg.add_argument("--immich-api-key", type=str, default="")
+    p_cfg.add_argument("--write-immich-captions", action="store_true")
+    p_cfg.add_argument("--allowed-hosts", type=str, default="")
 
     p_setup = sub.add_parser("setup", help="Inspect tools, install prerequisites, and pull models")
     p_setup.add_argument("--install-missing", action="store_true")
@@ -318,6 +382,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--rclone-remote", type=str, default="")
     p_run.add_argument("--stages", type=str, default="")
     p_run.add_argument("--write-exif", action="store_true")
+    p_run.add_argument("--dry-run", action="store_true", help="Preview files and sidecars without touching the archive")
+    p_run.add_argument("--language", choices=sorted(CAPTION_LANGUAGE_PRESETS), default="")
+    p_run.add_argument("--merge-sidecars", action="store_true")
+    p_run.add_argument("--write-immich-captions", action="store_true")
 
     p_diff = sub.add_parser("sync-diffs", help="Sync only new, renamed, modified, or face-tagged items cleanly")
     p_diff.add_argument("--archive", type=str, default="")
@@ -358,6 +426,16 @@ def build_parser() -> argparse.ArgumentParser:
     st_mir.add_argument("--dest", default="", type=str)
     st_mir.add_argument("--verify", action="store_true")
     st_mir.add_argument("--redacted", action="store_true", help="Omit filename mismatch lists from stdout")
+    st_ver = st_sub.add_parser("verify", help="Verify backup folder matches archive using SHA-256")
+    st_ver.add_argument("--source", default="", type=str)
+    st_ver.add_argument("--dest", default="", type=str)
+    st_ver.add_argument("--redacted", action="store_true", help="Omit filename mismatch lists from stdout")
+
+    p_sc_root = sub.add_parser("sidecars", help="Inspect or undo VaultPilot-created sidecars")
+    sc_sub = p_sc_root.add_subparsers(dest="sc_cmd", required=True)
+    sc_rem = sc_sub.add_parser("remove", help="Remove only VaultPilot-written XMP sidecars and tracked SRT files")
+    sc_rem.add_argument("--archive", type=str, default="")
+    sc_rem.add_argument("--dry-run", action="store_true")
 
     p_sup = sub.add_parser("supervisor", help="Sanitized telemetry, prompts, and airgap HTTP bridge")
     sup_sub = p_sup.add_subparsers(dest="sup_cmd", required=True)
@@ -389,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.screenshot:
         return capture_screenshot(Path(args.screenshot), config_path=cfg_path)
     if args.headless:
-        _, url, _ = start_local_server(config_path=cfg_path, port=args.port)
+        _, url, _ = start_local_server(config_path=cfg_path, port=args.port, host=args.host)
         print(f"VaultPilot web dashboard serving at {url}")
         try:
             while True:
@@ -417,6 +495,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_immich(cfg, args)
     if args.command == "storage":
         return _cmd_storage(cfg, args)
+    if args.command == "sidecars":
+        return _cmd_sidecars(cfg, args)
     if args.command == "supervisor":
         return _cmd_supervisor(cfg, args, cfg_path)
     return 1

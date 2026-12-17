@@ -116,16 +116,33 @@ def start_supervisor_bridge(
         def log_message(self, format: str, *args: Any) -> None:
             return
 
-        def _send_json(self, code: int, payload: dict[str, Any]) -> None:
+        def _send_json(self, code: int, payload: dict[str, Any], close: bool = False) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
+            if close:
+                self.send_header("Connection", "close")
+                self.close_connection = True
             self.end_headers()
             try:
                 self.wfile.write(body)
+                self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError) as exc:
                 _LOGGER.debug("Supervisor bridge client closed early: %s", exc)
+
+        def _send_post_error(self, code: int, payload: dict[str, Any]) -> None:
+            # Drain short unread POST payload before 4xx so Windows TCP clients do not hit RST.
+            try:
+                raw_len = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                raw_len = 0
+            if 0 < raw_len <= _MAX_BODY_BYTES:
+                try:
+                    self.rfile.read(raw_len)
+                except OSError as exc:
+                    _LOGGER.debug("Supervisor socket drain interrupted: %s", exc)
+            self._send_json(code, payload, close=True)
 
         def do_GET(self) -> None:  # noqa: N802
             if not _bridge_request_allowed(self.headers, self.server.server_address[1], allow_lan):
@@ -144,20 +161,20 @@ def start_supervisor_bridge(
 
         def do_POST(self) -> None:  # noqa: N802
             if not _bridge_request_allowed(self.headers, self.server.server_address[1], allow_lan):
-                self._send_json(403, {"ok": False, "error": "forbidden_origin"})
+                self._send_post_error(403, {"ok": False, "error": "forbidden_origin"})
                 return
             if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
-                self._send_json(415, {"ok": False, "error": "unsupported_media_type"})
+                self._send_post_error(415, {"ok": False, "error": "unsupported_media_type"})
                 return
             cfg = load_config(config_path)
             route = self.path.split("?", 1)[0]
             try:
                 length = int(self.headers.get("Content-Length", "0") or 0)
             except ValueError:
-                self._send_json(400, {"ok": False, "error": "invalid_content_length"})
+                self._send_post_error(400, {"ok": False, "error": "invalid_content_length"})
                 return
             if length < 0 or length > _MAX_BODY_BYTES:
-                self._send_json(413, {"ok": False, "error": "payload_too_large"})
+                self._send_post_error(413, {"ok": False, "error": "payload_too_large"})
                 return
             raw = self.rfile.read(length) if length > 0 else b"{}"
             try:

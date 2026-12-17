@@ -1,0 +1,13 @@
+.git/
+.github/
+.pytest_cache/
+.ruff_cache/
+.venv/
+__pycache__/
+build/
+dist/
+tests/
+*.pyc
+*.pyo
+.coverage
+selftest_result.json

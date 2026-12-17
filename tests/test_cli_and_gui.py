@@ -15,16 +15,18 @@ from vaultpilot.gui.server import run_self_test, start_local_server
 def test_http_gui_bridge_serves_index_and_handles_errors(tmp_path: Path) -> None:
     cfg_path = tmp_path / "config.yaml"
     save_config(AppConfig(work_dir=str(tmp_path / "work")), cfg_path)
-    server, url, _ = start_local_server(config_path=cfg_path)
+    server, url, api = start_local_server(config_path=cfg_path)
+    token = str(getattr(api, "api_token", ""))
     try:
         with urllib.request.urlopen(url, timeout=10) as resp:
             html = resp.read().decode("utf-8")
         assert "VaultPilot" in html
+        assert f'content="{token}"' in html
 
         req = urllib.request.Request(
             f"{url}/api/get_state",
             data=json.dumps({"params": []}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "X-VaultPilot-Token": token},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -35,7 +37,7 @@ def test_http_gui_bridge_serves_index_and_handles_errors(tmp_path: Path) -> None
         bad_req = urllib.request.Request(
             f"{url}/api/save_settings",
             data=json.dumps({"params": [{"ollama_url": "ftp://invalid"}]}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", "X-VaultPilot-Token": token},
             method="POST",
         )
         try:

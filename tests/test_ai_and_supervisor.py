@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 import urllib.error
+import urllib.parse
 import urllib.request
 from PIL import Image
 
@@ -163,7 +164,8 @@ def test_auto_setup_reports_action_required_and_redacted_mirror(tmp_path: Path) 
     assert res["ok"] is False
     joined_actions = " ".join(res["action_required"])
     assert "--yes-system" in joined_actions
-    assert "login.tailscale.com" in joined_actions
+    ts_items = [item for item in res["action_required"] if item.startswith("Sign in to Tailscale: ")]
+    assert ts_items and urllib.parse.urlparse(ts_items[0].split(": ", 1)[1]).hostname == "login.tailscale.com"
 
     src = tmp_path / "src"
     dst = tmp_path / "dst"
