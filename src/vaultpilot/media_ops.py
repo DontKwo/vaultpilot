@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import logging
+import math
 import os
 from pathlib import Path
 import re
@@ -12,16 +13,45 @@ import subprocess
 from typing import Any, Callable
 from xml.sax.saxutils import escape
 
-import imagehash
-import pillow_heif
+import numpy as np
 from PIL import Image, ImageOps
 
 from vaultpilot.db import ArchiveDatabase, wait_if_paused_or_stopped
 from vaultpilot.tools import build_tool_env, resolve_tool
 
-pillow_heif.register_heif_opener()
+_HEIF_REGISTERED = False
+_PHASH_COS: np.ndarray | None = None
+_DATE_FULL_RE = re.compile(r"(19\d{2}|20\d{2})[-_](\d{2})[-_](\d{2})")
+_DATE_COMPACT_RE = re.compile(r"(?<!\d)(19\d{2}|20\d{2})(\d{2})(\d{2})(?!\d)")
+_DATE_YM_RE = re.compile(r"(19\d{2}|20\d{2})[-_](\d{2})(?!\d)")
+_DATE_YEAR_RE = re.compile(r"(?:^|/)(19\d{2}|20\d{2})(?:/|\b)")
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _ensure_heif_registered() -> None:
+    global _HEIF_REGISTERED
+    if not _HEIF_REGISTERED:
+        import pillow_heif  # noqa: 13 (lazy HEIF decoder registration)
+
+        pillow_heif.register_heif_opener()
+        _HEIF_REGISTERED = True
+
+
+def compute_phash_hex(img: Image.Image) -> str:
+    """Compute exact 64-bit 8x8 DCT perceptual hash hex string without SciPy."""
+    global _PHASH_COS
+    if _PHASH_COS is None:
+        sample_idx = np.arange(32, dtype=np.float64)
+        freq_idx = np.arange(8, dtype=np.float64)
+        phase_mat = (math.pi / 64.0) * freq_idx[:, None] * (2.0 * sample_idx[None, :] + 1.0)
+        _PHASH_COS = np.cos(phase_mat)
+    resized = img.convert("L").resize((32, 32), Image.Resampling.LANCZOS)
+    pixels = np.asarray(resized, dtype=np.float64)
+    dct_low = (_PHASH_COS @ pixels) @ _PHASH_COS.T
+    med_val = float(np.median(dct_low))
+    bits = (dct_low > med_val).reshape(-1)
+    return np.packbits(bits).tobytes().hex()
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".heic", ".webp", ".tif", ".tiff", ".bmp"}
 VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".m4v", ".wmv", ".mpg", ".mpeg", ".3gp"}
@@ -38,36 +68,30 @@ def classify_media_type(path: Path) -> str:
 
 
 def compute_sha256(path: Path) -> str:
-    # Stream file in 1 MB chunks to compute SHA-256 hex digest.
-    digest = hashlib.sha256()
+    # Compute SHA-256 hex digest using zero-copy C-level file_digest.
     with path.open("rb") as handle:
-        while True:
-            chunk = handle.read(1024 * 1024)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def infer_date_from_path(rel_path: str) -> str:
     # Infer YYYY-MM-DD from filename or parent folders including compact YYYYMMDD camera names.
     normalized = rel_path.replace("\\", "/")
-    full_match = re.search(r"(19\d{2}|20\d{2})[-_](\d{2})[-_](\d{2})", normalized)
+    full_match = _DATE_FULL_RE.search(normalized)
     if full_match:
         yr, mo, dy = full_match.groups()
         if 1 <= int(mo) <= 12 and 1 <= int(dy) <= 31:
             return f"{yr}-{mo}-{dy}"
-    compact_match = re.search(r"(?<!\d)(19\d{2}|20\d{2})(\d{2})(\d{2})(?!\d)", normalized)
+    compact_match = _DATE_COMPACT_RE.search(normalized)
     if compact_match:
         yr, mo, dy = compact_match.groups()
         if 1 <= int(mo) <= 12 and 1 <= int(dy) <= 31:
             return f"{yr}-{mo}-{dy}"
-    ym_match = re.search(r"(19\d{2}|20\d{2})[-_](\d{2})(?!\d)", normalized)
+    ym_match = _DATE_YM_RE.search(normalized)
     if ym_match:
         yr, mo = ym_match.groups()
         if 1 <= int(mo) <= 12:
             return f"{yr}-{mo}-01"
-    yr_match = re.search(r"(?:^|/)(19\d{2}|20\d{2})(?:/|\b)", normalized)
+    yr_match = _DATE_YEAR_RE.search(normalized)
     if yr_match:
         return f"{yr_match.group(1)}-01-01"
     return ""
@@ -79,6 +103,7 @@ def _check_media_integrity(path: Path, media_type: str) -> str:
         return "corrupt"
     if media_type == "image":
         try:
+            _ensure_heif_registered()
             with Image.open(path) as img:
                 img.verify()
             return "healthy"
@@ -245,6 +270,7 @@ def run_stage0_audit(
 
 def _read_pillow_exif_date(path: Path) -> str:
     try:
+        _ensure_heif_registered()
         with Image.open(path) as img:
             exif = img.getexif()
             for tag_id in (36867, 36868, 306):
@@ -412,8 +438,9 @@ def run_stage2_dupes(
             phash = str(row.get("phash_hex") or "")
             if not phash:
                 try:
+                    _ensure_heif_registered()
                     with Image.open(archive_dir / rel) as img:
-                        phash = str(imagehash.phash(img))
+                        phash = compute_phash_hex(img)
                     new_hashes[rel] = phash
                 except Exception as exc:
                     _LOGGER.debug("pHash failed for %s: %s", rel, exc)
@@ -488,6 +515,7 @@ def render_thumbnail(archive_dir: str, rel_path: str, max_px: int = 256) -> byte
     if not candidate_str.startswith(prefix) or not os.path.isfile(candidate_str) or classify_media_type(Path(candidate_str)) != "image":
         return None
     try:
+        _ensure_heif_registered()
         with Image.open(candidate_str) as img:
             upright = ImageOps.exif_transpose(img)
             upright.thumbnail((max_px, max_px))

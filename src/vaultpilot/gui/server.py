@@ -18,8 +18,6 @@ from typing import Any
 import urllib.parse
 import webbrowser
 
-import webview
-
 from vaultpilot import __version__
 from vaultpilot.config import load_config
 from vaultpilot.gui.api import VaultPilotApi
@@ -377,8 +375,9 @@ def capture_screenshot(output_path: Path, config_path: Path | None = None, width
 
 def _serve_in_browser(server: ThreadingHTTPServer, url: str) -> int:
     # Open the dashboard in the default browser and serve until Ctrl+C.
-    sys.stdout.write(f"VaultPilot dashboard: {url} (press Ctrl+C to stop)\n")
-    sys.stdout.flush()
+    if sys.stdout is not None:
+        sys.stdout.write(f"VaultPilot dashboard: {url} (press Ctrl+C to stop)\n")
+        sys.stdout.flush()
     webbrowser.open(url)
     try:
         while True:
@@ -394,6 +393,8 @@ def launch_desktop_gui(config_path: Path | None = None) -> int:
     server, url, api = start_local_server(config_path=config_path)
     if detect_webview_backend() == "browser" or os.environ.get("VAULTPILOT_BROWSER") == "1":
         return _serve_in_browser(server, url)
+    import webview  # noqa: 13 (lazy PyWebView load skips CLR/GTK initialization during CLI or self-test)
+
     icon_file = _assets_dir() / ("icon.ico" if sys.platform == "win32" else "icon.png")
     window_kwargs: dict[str, Any] = {
         "title": "VaultPilot",
