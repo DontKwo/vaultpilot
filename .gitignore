@@ -29,3 +29,9 @@ selftest_result.json
 .lint_cache.json
 lint_report*.txt
 .toolchain/
+dist-pages/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/
+android/app/release-keystore.jks

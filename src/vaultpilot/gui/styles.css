@@ -9,6 +9,7 @@ body {
   color: var(--text);
   font-size: var(--px-14);
   line-height: 1.5;
+  overscroll-behavior: contain;
 }
 
 :focus-visible {
@@ -171,7 +172,7 @@ h3 {
   gap: var(--px-12);
 }
 
-.card {
+.surface-panel {
   background: var(--surface);
   border: var(--px-1) solid var(--border);
   border-radius: var(--radius);
@@ -285,9 +286,10 @@ h3 {
   display: flex;
   flex-direction: column;
   gap: var(--px-8);
+  overscroll-behavior: contain;
 }
 
-.tool-row, .drive-row, .result-card, .info-card {
+.tool-row, .drive-row, .search-result-panel, .info-panel {
   padding: var(--px-10) var(--px-12);
   border: var(--px-1) solid var(--border);
   border-radius: var(--radius);
@@ -363,6 +365,7 @@ h3 {
   min-height: var(--px-140);
   max-height: var(--px-280);
   overflow: auto;
+  overscroll-behavior: contain;
   white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
@@ -409,7 +412,7 @@ h3 {
   font-size: var(--px-13);
 }
 
-.result-card {
+.search-result-panel {
   display: grid;
   grid-template-columns: var(--px-96) minmax(0, 1fr);
   gap: var(--px-12);
@@ -432,7 +435,7 @@ h3 {
 }
 
 @media (max-width: 480px) {
-  .result-card {
+  .search-result-panel {
     grid-template-columns: var(--px-64) minmax(0, 1fr);
   }
   .result-thumb {
@@ -481,4 +484,76 @@ h3 {
 
 .mt-8 {
   margin-top: var(--px-8);
+}
+
+.ui-rubber-scroll {
+  overscroll-behavior: contain;
+}
+
+.ui-pulse-confirm {
+  transition: transform var(--motion-frequent) var(--motion-spring), box-shadow var(--motion-standard) var(--motion-spring);
+}
+
+.ui-pulse-confirm:active:not(:disabled),
+.ui-pulse-confirm.is-pulsing {
+  animation: vpPulseConfirm var(--motion-standard) var(--motion-spring);
+}
+
+.ui-expand-morph {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--motion-standard) var(--motion-spring);
+}
+
+.ui-icon-morph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: filter var(--motion-frequent) var(--motion-spring), opacity var(--motion-frequent) var(--motion-spring);
+}
+
+.ui-mask-reveal {
+  animation: vpMaskReveal var(--motion-standard) var(--motion-spring);
+}
+
+.ui-focus-scrim::backdrop {
+  background: var(--scrim);
+  backdrop-filter: blur(var(--px-4));
+}
+
+.more-options-disclosure > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: var(--px-12);
+  font-weight: 600;
+  min-height: var(--px-44);
+  display: inline-flex;
+  align-items: center;
+}
+
+@keyframes vpPulseConfirm {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.03); }
+  100% { transform: scale(1); }
+}
+
+@keyframes vpMaskReveal {
+  from {
+    opacity: 0;
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-pulse-confirm,
+  .ui-expand-morph,
+  .ui-icon-morph,
+  .ui-mask-reveal {
+    animation: none;
+    transition: none;
+  }
 }

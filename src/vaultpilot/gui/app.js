@@ -15,7 +15,19 @@
     const systemLight = window.matchMedia("(prefers-color-scheme: light)").matches;
     const resolved = themeMode === "system" ? (systemLight ? "light" : "dark") : themeMode;
     document.documentElement.dataset.theme = resolved;
-    byId("theme.toggle").textContent = `Theme: ${themeMode}`;
+    const labelEl = byId("theme-label");
+    if (labelEl) {
+      labelEl.textContent = `Theme: ${themeMode}`;
+    } else {
+      byId("theme.toggle").textContent = `Theme: ${themeMode}`;
+    }
+  }
+
+  let pendingCount = 0;
+
+  function setPending(flag) {
+    pendingCount = Math.max(0, pendingCount + (flag ? 1 : -1));
+    document.body.classList.toggle("is-pending", pendingCount > 0);
   }
 
   async function callApi(method, params) {
@@ -24,6 +36,11 @@
     }
     const tokenEl = document.querySelector('meta[name="vaultpilot-token"]');
     const apiToken = tokenEl ? String(tokenEl.getAttribute("content") || "") : "";
+    const isFileOrAssetOrigin = !window.location.protocol.startsWith("http") || window.location.hostname === "dontkwo.github.io" || window.location.hostname === "appassets.androidplatform.net";
+    if (isFileOrAssetOrigin && window.VAULTPILOT_OFFLINE) {
+      return await window.VAULTPILOT_OFFLINE.call(method, params);
+    }
+    setPending(true);
     try {
       const headers = { "Content-Type": "application/json" };
       if (apiToken) {
@@ -35,13 +52,21 @@
         body: JSON.stringify({ params: params || [] })
       });
       if (!resp.ok) {
+        if (resp.status === 404 && window.VAULTPILOT_OFFLINE) {
+          return await window.VAULTPILOT_OFFLINE.call(method, params);
+        }
         const errText = await resp.text();
         throw new Error(errText || ("HTTP " + resp.status));
       }
       return await resp.json();
     } catch (err) {
+      if (window.VAULTPILOT_OFFLINE) {
+        return await window.VAULTPILOT_OFFLINE.call(method, params);
+      }
       showBanner("Request failed: " + (err && err.message ? err.message : String(err)), true);
       throw err;
+    } finally {
+      setPending(false);
     }
   }
 
@@ -402,8 +427,8 @@
       return;
     }
     res.results.forEach((item) => {
-      const card = document.createElement("div");
-      card.className = "result-card";
+      const panelCard = document.createElement("div");
+      panelCard.className = "search-result-panel";
       const thumb = document.createElement(item.media_type === "image" ? "img" : "div");
       thumb.className = "result-thumb";
       if (item.media_type === "image") {
@@ -439,7 +464,7 @@
       const meta = document.createElement("div");
       meta.className = "hint";
       const dateStr = [item.year, item.month, item.day].filter(Boolean).join("-") || "unknown date";
-      meta.textContent = `${dateStr} · ${item.media_type || "media"} · People: ${item.people || "none"}`;
+      meta.textContent = `${dateStr} | ${item.media_type || "media"} | People: ${item.people || "none"}`;
       const body = document.createElement("div");
       body.textContent = item.summary || "";
       textCol.appendChild(head);
@@ -472,9 +497,9 @@
         });
         textCol.appendChild(tagRow);
       }
-      card.appendChild(thumb);
-      card.appendChild(textCol);
-      box.appendChild(card);
+      panelCard.appendChild(thumb);
+      panelCard.appendChild(textCol);
+      box.appendChild(panelCard);
     });
   }
 
