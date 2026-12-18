@@ -20,13 +20,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
       - name: Clone ai-dev-tools at a pinned commit
         run: |
           git clone https://github.com/DontKwo/ai-dev-tools.git "${{ runner.temp }}/_aitools"
-          git -C "${{ runner.temp }}/_aitools" checkout 5605573b3e279441ed69ba5f254563c19167073b
+          git -C "${{ runner.temp }}/_aitools" checkout 39794340f908eac09a370ee96d55db7fd3cc276e
       - name: Install dependencies
         run: uv sync --dev --locked
       - name: Strict linter and link check
@@ -43,6 +46,36 @@ jobs:
         run: |
           pkg="v$(uv run python -c 'import vaultpilot; print(vaultpilot.__version__)')"
           test "$pkg" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match package version $pkg"; exit 1; }
+      - name: Compute Next SemVer Release Version
+        id: ver
+        shell: python
+        env:
+          PYTHONPATH: src
+        run: |
+          import os, re, subprocess
+          subprocess.run(["git", "fetch", "--tags", "--force"], check=False)
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/v"):
+              ver_str = ref[len("refs/tags/v"):]
+          else:
+              raw_tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
+              semvers = []
+              for t in raw_tags:
+                  m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", t.strip())
+                  if m:
+                      semvers.append(tuple(int(x) for x in m.groups()))
+              base = max(semvers) if semvers else (0, 3, 2)
+              import vaultpilot
+              declared = tuple(int(p) for p in vaultpilot.__version__.split(".")[:3])
+              bumped = (base[0], base[1], base[2] + 1) if f"v{base[0]}.{base[1]}.{base[2]}" in raw_tags else base
+              next_ver = declared if declared > base else bumped
+              ver_str = f"{next_ver[0]}.{next_ver[1]}.{next_ver[2]}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={ver_str}\ntag=v{ver_str}\n")
+          print(f"Resolved version v{ver_str}")
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
 
   test:
     strategy:
@@ -262,8 +295,8 @@ jobs:
         uses: actions/deploy-pages@v4
 
   release:
-    needs: [build-windows, build-macos, build-linux, build-android]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, build-windows, build-macos, build-linux, build-android]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -271,15 +304,18 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
       - name: Release notes from CHANGELOG
         run: |
-          ver="${GITHUB_REF_NAME#v}"
-          awk -v ver="$ver" 'index($0, "## [" ver "]") == 1 {on = 1; next} /^## \[/ {on = 0} on' docs/CHANGELOG.md > release-notes.md
-          test -s release-notes.md
+          ver="${{ needs.lint.outputs.version }}"
+          awk -v ver="$ver" 'index($0, "## [" ver "]") == 1 {on = 1; next} /^## \[/ {on = 0} on' docs/CHANGELOG.md > release-notes.md || true
+          [ -s release-notes.md ] || rm -f release-notes.md
       - name: Checksums
         run: |
           cd dist
@@ -295,12 +331,30 @@ jobs:
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: "dist/*"
+      - name: Tag commit on main
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f "${{ needs.lint.outputs.tag }}"
+          git push origin "refs/tags/${{ needs.lint.outputs.tag }}" --force
       - name: Publish GitHub Release
+        if: hashFiles('release-notes.md') != ''
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.ref_name }}
-          name: VaultPilot ${{ github.ref_name }}
+          tag_name: ${{ needs.lint.outputs.tag }}
+          name: VaultPilot ${{ needs.lint.outputs.tag }}
           body_path: release-notes.md
           prerelease: false
-          make_latest: true
+          make_latest: "true"
+          files: dist/*
+      - name: Publish GitHub Release (Generated Notes)
+        if: hashFiles('release-notes.md') == ''
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.lint.outputs.tag }}
+          name: VaultPilot ${{ needs.lint.outputs.tag }}
+          generate_release_notes: true
+          prerelease: false
+          make_latest: "true"
           files: dist/*

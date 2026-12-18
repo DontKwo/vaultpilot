@@ -16,14 +16,12 @@ from typing import Any, Callable
 import urllib.error
 import urllib.request
 
-import pillow_heif
 from PIL import Image
 
 from vaultpilot.config import CAPTION_LANGUAGE_PRESETS, AppConfig, load_prompts
 from vaultpilot.db import ArchiveDatabase, wait_if_paused_or_stopped
+from vaultpilot.media_ops import _ensure_heif_registered
 from vaultpilot.tools import build_tool_env, resolve_tool
-
-pillow_heif.register_heif_opener()
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -302,6 +300,7 @@ def run_stage3_whisper(
 
 def encode_image_resized_b64(img_path: Path, max_dim: int = 896) -> str:
     # Resize image in RAM without modifying original file bytes and return base64 JPEG.
+    _ensure_heif_registered()
     with Image.open(img_path) as img:
         rgb = img.convert("RGB")
         rgb.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)

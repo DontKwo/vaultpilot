@@ -1,7 +1,7 @@
 {
   "run_id": "playwright_e2e_vaultpilot",
   "framework": "web",
-  "commit": "7c39b6837e9931f11968fbed2ac2bc86f794a915",
+  "commit": "55753e4816f2be47e7cfd38617c8a9b9018b53d0",
   "interactions": [
     {
       "control_id": "autopilot.resume_recovery",

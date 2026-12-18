@@ -10,8 +10,6 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-import webview
-
 from vaultpilot.config import (
     AppConfig,
     apply_config_updates,
@@ -227,6 +225,8 @@ class VaultPilotApi:
 
     def browse_folder(self, initial_dir: str = "") -> dict[str, Any]:
         # Open native folder picker inside PyWebView, falling back cleanly in headless browsers.
+        import webview  # noqa: 13 (lazy GUI toolkit import keeps headless startup instant)
+
         if not webview.windows:
             return {"ok": False, "headless": True, "message": "Enter folder path directly in headless mode."}
         dialog_mode = webview.FileDialog.FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG

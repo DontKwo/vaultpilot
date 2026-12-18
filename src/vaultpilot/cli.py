@@ -7,23 +7,13 @@ import time
 
 from vaultpilot import __version__
 from vaultpilot.config import CAPTION_LANGUAGE_PRESETS, AppConfig, load_config, load_prompts, reset_prompts, save_config, save_prompts
-from vaultpilot.db import ArchiveDatabase
-from vaultpilot.gui.server import capture_screenshot, launch_desktop_gui, run_self_test, start_local_server
-from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, start_immich_stack
-from vaultpilot.media_ops import remove_own_sidecars
-from vaultpilot.orchestrator import preview_pipeline_dry_run, run_autopilot, run_diff_sync, run_full_pipeline
-from vaultpilot.preflight import apply_recommended_models, execute_install_step, inspect_tools, run_auto_setup
-from vaultpilot.storage import (
-    build_format_plan,
-    evaluate_drive_health,
-    execute_format_volume,
-    mirror_archive_backup,
-    verify_archive_backup,
-)
-from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge
+from vaultpilot.orchestrator import run_full_pipeline
 
 
 def _cmd_autopilot(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    from vaultpilot.orchestrator import preview_pipeline_dry_run, run_autopilot  # noqa: 13
+    from vaultpilot.preflight import apply_recommended_models  # noqa: 13
+
     # Execute complete VaultPilot workflow from setup and Immich to enrichment and backup in one command.
     if args.archive:
         cfg.archive_dir = args.archive
@@ -63,6 +53,8 @@ def _cmd_autopilot(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | No
 
 
 def _cmd_configure(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    from vaultpilot.preflight import apply_recommended_models  # noqa: 13
+
     # Persist archive, backup, and server settings to config.yaml without inspecting archive contents.
     if args.archive:
         cfg.archive_dir = args.archive
@@ -117,6 +109,8 @@ def _cmd_configure(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | No
 
 
 def _cmd_setup(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    from vaultpilot.preflight import apply_recommended_models, execute_install_step, inspect_tools, run_auto_setup  # noqa: 13
+
     # Inspect environment, apply hardware recommendations, install tools, and pull models.
     if args.apply_recommended:
         apply_recommended_models(cfg)
@@ -147,6 +141,8 @@ def _cmd_setup(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) 
 
 
 def _cmd_run(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    from vaultpilot.orchestrator import preview_pipeline_dry_run  # noqa: 13
+
     # Execute CLI pipeline stages against configured or provided archive directory.
     if args.archive:
         cfg.archive_dir = args.archive
@@ -175,6 +171,8 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) ->
 
 
 def _cmd_sync_diffs(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    from vaultpilot.orchestrator import run_diff_sync  # noqa: 13
+
     # Run incremental diff sync for new files, renames, EXIF edits, and newly named Immich people.
     if args.archive:
         cfg.archive_dir = args.archive
@@ -200,6 +198,8 @@ def _cmd_sync_diffs(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | N
 
 
 def _cmd_search(cfg: AppConfig, args: argparse.Namespace) -> int:
+    from vaultpilot.db import ArchiveDatabase  # noqa: 13
+
     # Query SQLite FTS5 archive_index.db cleanly from CLI.
     db = ArchiveDatabase(cfg.resolved_work_dir())
     hits = db.search_fts(args.query, limit=args.limit, year=args.year, media_type=args.media_type)
@@ -208,6 +208,9 @@ def _cmd_search(cfg: AppConfig, args: argparse.Namespace) -> int:
 
 
 def _cmd_immich(cfg: AppConfig, args: argparse.Namespace) -> int:
+    from vaultpilot.immich import enable_tailscale_serve, generate_immich_files, get_tailscale_status, start_immich_stack  # noqa: 13
+    from vaultpilot.preflight import inspect_tools  # noqa: 13
+
     # Generate Immich compose, start containers, or publish over private Tailnet HTTPS.
     if args.action == "tailscale-up":
         ts = enable_tailscale_serve(2283)
@@ -239,6 +242,14 @@ def _cmd_immich(cfg: AppConfig, args: argparse.Namespace) -> int:
 
 
 def _cmd_storage(cfg: AppConfig, args: argparse.Namespace) -> int:
+    from vaultpilot.storage import (  # noqa: 13
+        build_format_plan,
+        evaluate_drive_health,
+        execute_format_volume,
+        mirror_archive_backup,
+        verify_archive_backup,
+    )
+
     # Inspect drive filesystems, build/execute guarded format, or mirror backup copies.
     if args.st_cmd == "drives":
         target = args.path or cfg.archive_dir or "."
@@ -268,6 +279,9 @@ def _cmd_storage(cfg: AppConfig, args: argparse.Namespace) -> int:
 
 
 def _cmd_sidecars(cfg: AppConfig, args: argparse.Namespace) -> int:
+    from vaultpilot.db import ArchiveDatabase  # noqa: 13
+    from vaultpilot.media_ops import remove_own_sidecars  # noqa: 13
+
     # Remove only VaultPilot-created XMP sidecars and tracked SRT transcripts cleanly.
     if args.sc_cmd == "remove":
         archive_raw = args.archive or cfg.archive_dir
@@ -282,6 +296,8 @@ def _cmd_sidecars(cfg: AppConfig, args: argparse.Namespace) -> int:
 
 
 def _cmd_supervisor(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge  # noqa: 13
+
     # Sanitized cloud-AI supervisor subcommand and isolated HTTP bridge.
     if args.sup_cmd == "status":
         print(json.dumps(get_sanitized_status(cfg), indent=2))
@@ -462,20 +478,21 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     cfg_path = Path(args.config) if args.config else None
 
-    if args.self_test:
-        return run_self_test(config_path=cfg_path)
-    if args.screenshot:
-        return capture_screenshot(Path(args.screenshot), config_path=cfg_path)
-    if args.headless:
-        _, url, _ = start_local_server(config_path=cfg_path, port=args.port, host=args.host)
-        print(f"VaultPilot web dashboard serving at {url}")
-        try:
-            while True:
-                time.sleep(1)
-        except KeyboardInterrupt:
-            return 0
+    if args.self_test or args.screenshot or args.headless or not args.command:
+        from vaultpilot.gui.server import capture_screenshot, launch_desktop_gui, run_self_test, start_local_server  # noqa: 13
 
-    if not args.command:
+        if args.self_test:
+            return run_self_test(config_path=cfg_path)
+        if args.screenshot:
+            return capture_screenshot(Path(args.screenshot), config_path=cfg_path)
+        if args.headless:
+            _, url, _ = start_local_server(config_path=cfg_path, port=args.port, host=args.host)
+            print(f"VaultPilot web dashboard serving at {url}")
+            try:
+                while True:
+                    time.sleep(1)
+            except KeyboardInterrupt:
+                return 0
         return launch_desktop_gui(config_path=cfg_path)
 
     cfg = load_config(cfg_path)
