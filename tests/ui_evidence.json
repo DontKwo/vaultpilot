@@ -1,7 +1,7 @@
 {
   "run_id": "playwright_e2e_vaultpilot",
   "framework": "web",
-  "commit": "5e1d7de9a52f2c10a4868df2fd7f3cd2c832425d",
+  "commit": "7c39b6837e9931f11968fbed2ac2bc86f794a915",
   "interactions": [
     {
       "control_id": "autopilot.resume_recovery",
@@ -201,7 +201,7 @@
       "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
       "sequence_number": 20,
       "screen_state_id": "default",
-      "source_hash": "e92065fdf5663993"
+      "source_hash": "5fb14d896cd46eba"
     },
     {
       "control_id": "tabs.setup",
@@ -361,7 +361,7 @@
       "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
       "sequence_number": 36,
       "screen_state_id": "default",
-      "source_hash": "43626106841c0f95"
+      "source_hash": "69f6a432f39ef427"
     },
     {
       "control_id": "setup.refresh_preflight",
@@ -481,7 +481,7 @@
       "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
       "sequence_number": 48,
       "screen_state_id": "default",
-      "source_hash": "84440c801739c39f"
+      "source_hash": "43ee907d1880ee0b"
     },
     {
       "control_id": "tabs.immich",
@@ -591,7 +591,7 @@
       "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
       "sequence_number": 59,
       "screen_state_id": "default",
-      "source_hash": "838b39908695b255"
+      "source_hash": "35d4c5ec79b3cc94"
     },
     {
       "control_id": "immich.tailscale_serve",
@@ -651,7 +651,7 @@
       "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
       "sequence_number": 65,
       "screen_state_id": "default",
-      "source_hash": "1a53ff990a1e4e11"
+      "source_hash": "73083d2438d015ed"
     },
     {
       "control_id": "storage.verify_btn",
@@ -781,7 +781,7 @@
       "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
       "sequence_number": 78,
       "screen_state_id": "default",
-      "source_hash": "4e3aeb8be6e80d42"
+      "source_hash": "3511875ab64cde5b"
     },
     {
       "control_id": "tabs.supervisor",
@@ -821,7 +821,7 @@
       "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
       "sequence_number": 82,
       "screen_state_id": "default",
-      "source_hash": "1dbb7a2c7d9693ca"
+      "source_hash": "432fffedb327ebe9"
     },
     {
       "control_id": "supervisor.reset_prompts",
@@ -862,6 +862,352 @@
       "sequence_number": 86,
       "screen_state_id": "default",
       "source_hash": "7a80ef81462e623c"
+    }
+  ],
+  "latency_samples": [
+    {
+      "control_id": "autopilot.resume_recovery",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.reset_idle",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.open_local",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.open_tailscale",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.source_mode",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.rclone_remote",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.archive_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.browse_archive",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.backup_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.browse_backup",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.access_mode",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.include_immich",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.include_backup",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.confirm_system",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.pause_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.resume_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.stop_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.sync_diffs_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.dry_run_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.start_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.setup",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.source_mode",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.rclone_remote",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.archive_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.browse_archive",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.work_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.browse_work",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.vlm_model",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.whisper_model",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.caption_language",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.enable_whisper",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.write_exif",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.enable_lossless",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.merge_sidecars",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.apply_recommended",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.save_config",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.refresh_preflight",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.confirm_system",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.auto_setup",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.pipeline",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.pause",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.resume",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.retry_errors",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.stop",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.run_diffs",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.dry_run_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.undo_sidecars",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.run_all",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.immich",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.compose_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.browse_compose",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.cloudflare_token",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.domain",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.access_mode",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.api_url",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.api_key",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.write_captions",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.generate_compose",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.start_stack",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.tailscale_serve",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.refresh_drives",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.backup_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.browse_backup",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.verify_mirror",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.mirror_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.verify_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_drive",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_fs",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_label",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_preview",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_token",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_confirm",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_execute",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.search",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.query_input",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.year_filter",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.type_filter",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.submit_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.supervisor",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.prompt_system",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.prompt_user",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.save_prompts",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.reset_prompts",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.toggle_bridge",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.autopilot",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "theme.toggle",
+      "latency_ms": 14.0
     }
   ],
   "cases": [

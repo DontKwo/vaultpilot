@@ -6,7 +6,7 @@
 
 **Make a family photo and video archive searchable with local AI.**
 
-[![Latest release](https://img.shields.io/github/v/release/DontKwo/vaultpilot?style=flat-square)](https://github.com/DontKwo/vaultpilot/releases/latest) [![CI](https://img.shields.io/github/actions/workflow/status/DontKwo/vaultpilot/ci.yml?branch=main&style=flat-square)](https://github.com/DontKwo/vaultpilot/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/github/license/DontKwo/vaultpilot?style=flat-square)](LICENSE) ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-informational?style=flat-square) [![Downloads](https://img.shields.io/github/downloads/DontKwo/vaultpilot/total?style=flat-square)](https://github.com/DontKwo/vaultpilot/releases)
+[![Latest release](https://img.shields.io/github/v/release/DontKwo/vaultpilot?style=flat-square)](https://github.com/DontKwo/vaultpilot/releases/latest) [![CI](https://img.shields.io/github/actions/workflow/status/DontKwo/vaultpilot/ci.yml?branch=main&style=flat-square)](https://github.com/DontKwo/vaultpilot/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/github/license/DontKwo/vaultpilot?style=flat-square)](LICENSE) ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20Web-informational?style=flat-square) [![Downloads](https://img.shields.io/github/downloads/DontKwo/vaultpilot/total?style=flat-square)](https://github.com/DontKwo/vaultpilot/releases)
 
 VaultPilot reads a photo and video folder on your own computer. A local AI model writes a caption and tags for each photo and a transcript for each video, saved as small text files next to the originals. Immich and digiKam read those files, and VaultPilot has its own search. By default nothing leaves your computer and your photos and videos are only read.
 
@@ -16,9 +16,11 @@ VaultPilot reads a photo and video folder on your own computer. A local AI model
 
 | Platform | Download | How to Install |
 | :--- | :--- | :--- |
+| **Live Web App** | [Launch Online (No Install)](https://dontkwo.github.io/vaultpilot/) | Browser archive & prompt studio |
 | **Windows** | [VaultPilot-Windows.zip](https://github.com/DontKwo/vaultpilot/releases/latest/download/VaultPilot-Windows.zip) | [Windows Install Steps](docs/INSTALLATION.md#windows) |
 | **macOS** | [VaultPilot-macOS.dmg](https://github.com/DontKwo/vaultpilot/releases/latest/download/VaultPilot-macOS.dmg) | [macOS Install Steps](docs/INSTALLATION.md#macos) |
 | **Linux** | [VaultPilot-Linux.tar.gz](https://github.com/DontKwo/vaultpilot/releases/latest/download/VaultPilot-Linux.tar.gz) | [Linux Install Steps](docs/INSTALLATION.md#linux) |
+| **Android** | [VaultPilot-Android.apk](https://github.com/DontKwo/vaultpilot/releases/latest/download/VaultPilot-Android.apk) | [Android APK Guide](docs/APK_INSTALLATION.md) |
 
 Browse release notes on [All Releases](https://github.com/DontKwo/vaultpilot/releases/latest).
 
@@ -80,6 +82,7 @@ Build with `docker build -t vaultpilot .` and mount `/data/archive` and `/data/w
 ### User Documentation
 - [User Guide](docs/USER_GUIDE.md)
 - [Installation Guide](docs/INSTALLATION.md)
+- [Android APK Guide](docs/APK_INSTALLATION.md)
 - [Frequently Asked Questions](docs/FAQ.md)
 
 ### Developer Documentation

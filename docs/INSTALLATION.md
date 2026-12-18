@@ -29,6 +29,10 @@ ssh -L 8600:127.0.0.1:8600 you@server
 
 Then open `http://localhost:8600`.
 
+### Android & Live Web
+- **Android APK**: Download `VaultPilot-Android.apk` from the [Latest Release](https://github.com/DontKwo/vaultpilot/releases/latest) and follow the [Android APK Installation Guide](APK_INSTALLATION.md).
+- **Live Web App**: Open [VaultPilot Web Edition](https://dontkwo.github.io/vaultpilot/) for interactive archive search, prompt preview, and client-side inspection without installing local binaries.
+
 ## Verifying a download
 
 Builds are not code signed yet. Each release includes `SHA256SUMS.txt` so you can verify a download.
@@ -51,6 +55,7 @@ Run `sha256sum -c SHA256SUMS.txt --ignore-missing` in the download folder.
 ## Related Documentation
 
 - [Project Overview](../README.md)
+- [Android APK Installation Guide](APK_INSTALLATION.md)
 - [User Guide](USER_GUIDE.md)
 - [Developer Guide](DEVELOPMENT.md)
 - [Developer uv Installation](UV_INSTALLATION.md)

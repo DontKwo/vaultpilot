@@ -23,7 +23,7 @@
         <span id="badge-ollama" class="pill">Ollama: Checking...</span>
         <span id="badge-immich" class="pill">Immich: Stopped</span>
         <span id="badge-privacy" class="pill pill-safe">AI: on this machine</span>
-        <button type="button" id="theme.toggle" class="btn btn-secondary" data-testid="theme.toggle" aria-label="Switch color theme">Theme: system</button>
+        <button type="button" id="theme.toggle" class="btn btn-secondary" data-testid="theme.toggle" aria-label="Switch color theme"><span class="ui-icon-morph" aria-hidden="true">*</span> <span id="theme-label">Theme: system</span></button>
       </div>
     </header>
 
@@ -49,7 +49,7 @@
     <main class="content-area">
       <section id="tab-autopilot" class="panel active" role="tabpanel">
         <div class="grid-2">
-          <div class="card">
+          <div class="surface-panel">
             <h2>Autopilot</h2>
             <p class="hint">VaultPilot reads your files and writes two kinds of new files next to them: .xmp (captions and tags) and .srt (speech). It does not change, move or delete photos or videos unless you tick an option in Setup that says so.</p>
             <p class="hint">Handles tool installation, AI model downloads, Immich read-only setup, Tailscale HTTPS, full local AI captioning, and verified backup copy in one flow.</p>
@@ -92,7 +92,7 @@
             </div>
 
             <div class="btn-row">
-              <button type="button" id="autopilot.start_btn" class="btn btn-primary" data-testid="autopilot.start_btn">Run Complete 1-Click Autopilot</button>
+              <button type="button" id="autopilot.start_btn" class="btn btn-primary ui-pulse-confirm" data-testid="autopilot.start_btn">Run Complete 1-Click Autopilot</button>
               <button type="button" id="autopilot.sync_diffs_btn" class="btn btn-secondary" data-testid="autopilot.sync_diffs_btn">Process New and Changed Files Only</button>
               <button type="button" id="autopilot.dry_run_btn" class="btn btn-secondary" data-testid="autopilot.dry_run_btn">Preview Dry Run</button>
               <button type="button" id="autopilot.pause_btn" class="btn btn-secondary" data-testid="autopilot.pause_btn">Pause</button>
@@ -101,13 +101,13 @@
             </div>
           </div>
 
-          <div class="card">
+          <div class="surface-panel">
             <h2>Live Autopilot Progress</h2>
             <p id="autopilot-tier-note" class="hint">Checking GPU VRAM tier and local services...</p>
             <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
               <div id="autopilot-progress-fill" class="progress-fill"></div>
             </div>
-            <div id="autopilot-endpoints" class="info-card">
+            <div id="autopilot-endpoints" class="info-panel">
               <strong>Active Gallery Endpoints</strong>
               <p id="autopilot-endpoint-text" class="hint">Start Autopilot or Immich to get clickable local &amp; Tailscale URLs.</p>
               <div class="btn-row">
@@ -123,7 +123,7 @@
 
       <section id="tab-setup" class="panel" role="tabpanel">
         <div class="grid-2">
-          <div class="card">
+          <div class="surface-panel">
             <h2>Source &amp; Local Model Configuration</h2>
             <p class="hint">Fine-tune source folders, AI models, and lossless options. Changes sync cleanly with Autopilot.</p>
 
@@ -176,13 +176,13 @@
             </div>
 
             <div class="btn-row">
-              <button type="button" id="setup.save_config" class="btn btn-primary" data-testid="setup.save_config">Save Settings</button>
+              <button type="button" id="setup.save_config" class="btn btn-primary ui-pulse-confirm" data-testid="setup.save_config">Save Settings</button>
               <button type="button" id="setup.apply_recommended" class="btn btn-secondary" data-testid="setup.apply_recommended">Apply GPU Recommendation</button>
               <button type="button" id="setup.refresh_preflight" class="btn btn-secondary" data-testid="setup.refresh_preflight">Re-check Tools</button>
             </div>
           </div>
 
-          <div class="card">
+          <div class="surface-panel">
             <h2>Prerequisite Auto-Installer &amp; Model Pull</h2>
             <p id="tier-recommendation" class="hint">Checking hardware VRAM recommendation...</p>
             <div id="tools-list" class="tools-list"></div>
@@ -198,22 +198,27 @@
       </section>
 
       <section id="tab-pipeline" class="panel" role="tabpanel">
-        <div class="card">
+        <div class="surface-panel">
           <div class="panel-header">
             <div>
               <h2>Sequential AI Enrichment Pipeline</h2>
-              <p class="hint">Runs incrementally cleanly on resume: Stage 0 Fast Audit -> Stage 1 Dates -> Stage 2 Dupes -> Stage 3 Whisper -> Stage 4 VLM -> Stage 5 XMP &amp; Search.</p>
+              <p class="hint">Runs incrementally cleanly on resume: Stage 0 Fast Audit, Stage 1 Dates, Stage 2 Dupes, Stage 3 Whisper, Stage 4 VLM, Stage 5 XMP and Search.</p>
             </div>
             <div class="btn-row">
-              <button type="button" id="pipeline.run_all" class="btn btn-primary" data-testid="pipeline.run_all">Run Full Pipeline</button>
+              <button type="button" id="pipeline.run_all" class="btn btn-primary ui-pulse-confirm" data-testid="pipeline.run_all">Run Full Pipeline</button>
               <button type="button" id="pipeline.run_diffs" class="btn btn-secondary" data-testid="pipeline.run_diffs">Process New and Changed Files Only</button>
-              <button type="button" id="pipeline.dry_run_btn" class="btn btn-secondary" data-testid="pipeline.dry_run_btn">Dry Run</button>
-              <button type="button" id="pipeline.undo_sidecars" class="btn btn-secondary" data-testid="pipeline.undo_sidecars">Remove Own Sidecars</button> <!-- noqa: 67 -->
-              <button type="button" id="pipeline.pause" class="btn btn-secondary" data-testid="pipeline.pause">Pause</button>
-              <button type="button" id="pipeline.resume" class="btn btn-secondary" data-testid="pipeline.resume">Resume</button>
-              <button type="button" id="pipeline.retry_errors" class="btn btn-secondary" data-testid="pipeline.retry_errors">Retry Errors</button>
               <button type="button" id="pipeline.stop" class="btn btn-danger" data-testid="pipeline.stop">Stop</button>
             </div>
+            <details open class="more-options-disclosure">
+              <summary>More options</summary>
+              <div class="btn-row">
+                <button type="button" id="pipeline.dry_run_btn" class="btn btn-secondary" data-testid="pipeline.dry_run_btn">Dry Run</button>
+                <button type="button" id="pipeline.undo_sidecars" class="btn btn-secondary" data-testid="pipeline.undo_sidecars">Remove Own Sidecars</button> <!-- noqa: 67 -->
+                <button type="button" id="pipeline.pause" class="btn btn-secondary" data-testid="pipeline.pause">Pause</button>
+                <button type="button" id="pipeline.resume" class="btn btn-secondary" data-testid="pipeline.resume">Resume</button>
+                <button type="button" id="pipeline.retry_errors" class="btn btn-secondary" data-testid="pipeline.retry_errors">Retry Errors</button>
+              </div>
+            </details>
           </div>
 
           <div id="stats-grid" class="stats-grid">
@@ -232,7 +237,7 @@
 
       <section id="tab-immich" class="panel" role="tabpanel">
         <div class="grid-2">
-          <div class="card">
+          <div class="surface-panel">
             <h2>Immich Server &amp; Remote Access</h2>
             <p class="hint">Mounts your archive read-only (:ro) in Docker and publishes over private Tailscale HTTPS or Cloudflare/Caddy.</p>
             <label class="field-label" for="immich.compose_dir">Immich Compose Directory (Internal SSD)</label>
@@ -271,17 +276,17 @@
 
             <div class="btn-row">
               <button type="button" id="immich.generate_compose" class="btn btn-secondary" data-testid="immich.generate_compose">Generate Compose</button>
-              <button type="button" id="immich.start_stack" class="btn btn-primary" data-testid="immich.start_stack">Start Immich Server</button>
+              <button type="button" id="immich.start_stack" class="btn btn-primary ui-pulse-confirm" data-testid="immich.start_stack">Start Immich Server</button>
               <button type="button" id="immich.tailscale_serve" class="btn btn-secondary" data-testid="immich.tailscale_serve">Publish on Tailscale</button>
             </div>
 
-            <div id="immich-summary" class="info-card mt-12">
+            <div id="immich-summary" class="info-panel mt-12">
               <strong>Immich Status</strong>
               <p id="immich-status-text" class="hint">Generate compose or start Immich containers to publish your library.</p>
             </div>
           </div>
 
-          <div class="card">
+          <div class="surface-panel">
             <h2>Drive health, backup copy and formatting</h2>
             <p class="hint">Inspect volumes before copying 500 GB archives, format spare non-OS drives safely, or copy verified backups.</p>
             <div class="btn-row">
@@ -303,7 +308,7 @@
               <label><input id="storage.verify_mirror" type="checkbox" data-testid="storage.verify_mirror" aria-label="Verify SHA-256 hashes after mirror" /> Verify SHA-256 checksums after copy</label>
             </div>
             <div class="btn-row">
-              <button type="button" id="storage.mirror_btn" class="btn btn-primary" data-testid="storage.mirror_btn">Copy Archive to Backup</button>
+              <button type="button" id="storage.mirror_btn" class="btn btn-primary ui-pulse-confirm" data-testid="storage.mirror_btn">Copy Archive to Backup</button>
               <button type="button" id="storage.verify_btn" class="btn btn-secondary" data-testid="storage.verify_btn">Verify Backup SHA-256</button>
             </div>
 
@@ -349,7 +354,7 @@
       </section>
 
       <section id="tab-search" class="panel" role="tabpanel">
-        <div class="card">
+        <div class="surface-panel">
           <h2>Instant Archive Search</h2>
           <p id="search-summary" class="hint">Search across year, people, scene descriptions, tags, OCR signs, and Whisper video transcripts.</p>
           <div class="search-bar">
@@ -362,7 +367,7 @@
               <option value="image">Photos Only</option>
               <option value="video">Videos Only</option>
             </select>
-            <button type="button" id="search.submit_btn" class="btn btn-primary" data-testid="search.submit_btn">Search</button>
+            <button type="button" id="search.submit_btn" class="btn btn-primary ui-pulse-confirm" data-testid="search.submit_btn">Search</button>
           </div>
           <div id="search-results" class="search-results">
             <p class="empty-state">Enter keywords or choose a year filter above to query your local archive.</p>
@@ -372,7 +377,7 @@
 
       <section id="tab-supervisor" class="panel" role="tabpanel">
         <div class="grid-2">
-          <div class="card">
+          <div class="surface-panel">
             <h2>Caption prompt</h2>
             <p class="hint">Cloud AI assistants can inspect sanitized counts and refine these prompt templates without touching media or filenames.</p>
             <label class="field-label" for="supervisor.prompt_system">System Prompt</label>
@@ -380,14 +385,14 @@
             <label class="field-label" for="supervisor.prompt_user">User Prompt Template</label>
             <textarea id="supervisor.prompt_user" class="input textarea" rows="8" data-testid="supervisor.prompt_user" aria-label="User Prompt Template"></textarea>
             <div class="btn-row">
-              <button type="button" id="supervisor.save_prompts" class="btn btn-primary" data-testid="supervisor.save_prompts">Save Prompts</button>
+              <button type="button" id="supervisor.save_prompts" class="btn btn-primary ui-pulse-confirm" data-testid="supervisor.save_prompts">Save Prompts</button>
               <button type="button" id="supervisor.reset_prompts" class="btn btn-secondary" data-testid="supervisor.reset_prompts">Reset to Defaults</button> <!-- noqa: 67 -->
               <button type="button" id="supervisor.toggle_bridge" class="btn btn-secondary" data-testid="supervisor.toggle_bridge">Start Airgap HTTP Bridge</button>
             </div>
             <pre id="supervisor-bridge-info" class="log-box">Bridge stopped. Allowed routes: GET /health, GET /status, GET|POST /prompts, POST /control.</pre>
           </div>
 
-          <div class="card">
+          <div class="surface-panel">
             <h2>What an AI agent can see</h2>
             <p class="hint">Exact output exposed by <code>vaultpilot supervisor status</code>. Zero paths, filenames, names, OCR, or transcripts leave this device.</p>
             <pre id="supervisor-json" class="log-box">{}</pre>
@@ -396,6 +401,8 @@
       </section>
     </main>
   </div>
+  <dialog id="vaultpilot-focus-dialog" class="ui-focus-scrim ui-mask-reveal surface-panel" aria-label="VaultPilot Notice"></dialog>
+  <script src="offline_engine.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
