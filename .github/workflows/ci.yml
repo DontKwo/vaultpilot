@@ -26,11 +26,21 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
       - name: Clone ai-dev-tools at a pinned commit
         run: |
           git clone https://github.com/DontKwo/ai-dev-tools.git "${{ runner.temp }}/_aitools"
-          git -C "${{ runner.temp }}/_aitools" checkout 39794340f908eac09a370ee96d55db7fd3cc276e
-      - name: Install dependencies
+          git -C "${{ runner.temp }}/_aitools" checkout 6b7ec558fa8ff623aa1bc9442b9249c9d5afa237
+      - name: Build and test Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+          npm --prefix ui test
+      - name: Install Python dependencies
         run: uv sync --dev --locked
       - name: Strict linter and link check
         run: |
@@ -64,7 +74,7 @@ jobs:
                   m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", t.strip())
                   if m:
                       semvers.append(tuple(int(x) for x in m.groups()))
-              base = max(semvers) if semvers else (0, 3, 2)
+              base = max(semvers) if semvers else (0, 4, 0)
               import vaultpilot
               declared = tuple(int(p) for p in vaultpilot.__version__.split(".")[:3])
               bumped = (base[0], base[1], base[2] + 1) if f"v{base[0]}.{base[1]}.{base[2]}" in raw_tags else base
@@ -77,6 +87,30 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       tag: ${{ steps.ver.outputs.tag }}
 
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
+
   test:
     strategy:
       fail-fast: false
@@ -85,10 +119,19 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
-      - name: Install dependencies
+      - name: Install Python dependencies
         run: uv sync --dev --locked
       - name: Unit tests
         env:
@@ -102,17 +145,32 @@ jobs:
         run: uv run pytest -q -m ui_full
 
   build-windows:
-    needs: [lint, test]
+    needs: [lint]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test and build Tauri desktop binary
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo build --release -p vaultpilot-desktop
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
-      - name: Install dependencies
-        run: uv sync --dev --locked
-      - name: Build
-        run: uv run python scripts/build_executable.py
+      - name: Install Python dependencies and build desktop package
+        run: |
+          uv sync --dev --locked
+          uv run python scripts/build_executable.py
       - name: Optional Authenticode sign (when WINDOWS_SIGN_PFX_B64 is configured)
         shell: pwsh
         env:
@@ -124,15 +182,20 @@ jobs:
           [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_B64))
           $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($pfx, $env:WINDOWS_SIGN_PASSWORD)
           Set-AuthenticodeSignature -FilePath dist\VaultPilot\VaultPilot.exe -Certificate $cert -TimestampServer "http://timestamp.digicert.com"
+          Set-AuthenticodeSignature -FilePath dist\VaultPilot\vaultpilot-worker.exe -Certificate $cert -TimestampServer "http://timestamp.digicert.com"
           Remove-Item $pfx -Force
-      - name: Self-test frozen build
+      - name: Self-test frozen worker and Tauri desktop shell
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist\VaultPilot\VaultPilot.exe -ArgumentList "--self-test" -Wait -PassThru
+          $pw = Start-Process -FilePath dist\VaultPilot\vaultpilot-worker.exe -ArgumentList "--self-test" -Wait -PassThru
           if (Test-Path selftest_result.json) { Get-Content selftest_result.json }
-          if ($p.ExitCode -ne 0) { exit 1 }
+          if ($pw.ExitCode -ne 0) { exit 1 }
           $r = Get-Content selftest_result.json -Raw | ConvertFrom-Json
-          if (-not $r.whisper_importable) { Write-Error "faster-whisper is not importable in the frozen build"; exit 1 }
+          if (-not $r.whisper_importable) { Write-Error "faster-whisper is not importable in the frozen worker"; exit 1 }
+          Remove-Item selftest_result.json -Force
+          $pt = Start-Process -FilePath dist\VaultPilot\VaultPilot.exe -ArgumentList "--self-test" -Wait -PassThru
+          if (Test-Path selftest_result.json) { Get-Content selftest_result.json }
+          if ($pt.ExitCode -ne 0) { exit 1 }
       - name: Package
         shell: pwsh
         run: |
@@ -144,20 +207,36 @@ jobs:
           path: release-assets/VaultPilot-Windows.zip
 
   build-macos:
-    needs: [lint, test]
+    needs: [lint]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test and build Tauri desktop binary
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo build --release -p vaultpilot-desktop
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
-      - name: Install dependencies
+      - name: Install Python dependencies
         run: uv sync --dev --locked
       - name: Build, self-test and package
         run: |
           uv run python scripts/build_executable.py
-          ./dist/VaultPilot.app/Contents/MacOS/VaultPilot --self-test
+          ./dist/VaultPilot.app/Contents/MacOS/vaultpilot-worker --self-test
           python3 -c "import json; r = json.load(open('selftest_result.json')); print(r); assert r['whisper_importable']"
+          ./dist/VaultPilot.app/Contents/MacOS/VaultPilot --self-test
           mkdir -p release-assets
           hdiutil create -volname "VaultPilot" -srcfolder dist/VaultPilot.app -ov -format UDZO release-assets/VaultPilot-macOS.dmg
       - name: Optional macOS codesign and notarization (when Apple secrets exist)
@@ -188,27 +267,40 @@ jobs:
           path: release-assets/VaultPilot-macOS.dmg
 
   build-linux:
-    needs: [lint, test]
+    needs: [lint]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install Linux Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev pkg-config xvfb
+      - name: Build Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test and build Tauri desktop binary
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo build --release -p vaultpilot-desktop
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.12"
-      - name: Install GTK WebKit and PyGObject build packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libgirepository-2.0-dev libcairo2-dev pkg-config python3-dev xvfb
-      - name: Install dependencies
-        run: |
-          uv sync --dev --locked
-          uv pip install "pygobject>=3.50"
+      - name: Install Python dependencies
+        run: uv sync --dev --locked
       - name: Build, self-test and package
         run: |
           uv run --no-sync python scripts/build_executable.py
+          xvfb-run -a ./dist/VaultPilot/vaultpilot-worker --self-test
+          python3 -c "import json; r = json.load(open('selftest_result.json')); print(r); assert r['whisper_importable']"
           xvfb-run -a ./dist/VaultPilot/VaultPilot --self-test
-          python3 -c "import json; r = json.load(open('selftest_result.json')); print(r); assert r['whisper_importable']; assert r['webview_backend'] == 'gtk'"
-          python3 -c "import json; r = json.load(open('selftest_result.json')); print('::notice::Linux window backend: ' + r['webview_backend'])"
           mkdir -p release-assets
           tar -czf release-assets/VaultPilot-Linux.tar.gz -C dist VaultPilot
       - uses: actions/upload-artifact@v7
@@ -218,10 +310,19 @@ jobs:
 
   build-android:
     name: Build Android APK
-    needs: [lint, test]
+    needs: [lint]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -233,8 +334,7 @@ jobs:
         run: |
           rm -rf android/app/src/main/assets
           mkdir -p android/app/src/main/assets
-          cp -r src/vaultpilot/gui/* android/app/src/main/assets/
-          cp assets/logo.png android/app/src/main/assets/logo.png
+          cp -r src/vaultpilot/gui/dist/* android/app/src/main/assets/
       - name: Build Signed Release APK
         env:
           SIGNING_KEY_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -281,21 +381,29 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
-      - name: Prepare Pages Bundle
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build Pages Bundle
         run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
           mkdir -p dist-pages
-          cp -r src/vaultpilot/gui/* dist-pages/
-          cp assets/logo.png dist-pages/logo.png
+          cp -r src/vaultpilot/gui/dist/* dist-pages/
           touch dist-pages/.nojekyll
       - uses: actions/configure-pages@v6
-      - uses: actions/upload-pages-artifact@v3
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist-pages
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
 
   release:
-    needs: [lint, build-windows, build-macos, build-linux, build-android]
+    needs: [lint, test, build-windows, build-macos, build-linux, build-android]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
@@ -310,6 +418,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: "*-package"
           merge-multiple: true
       - name: Release notes from CHANGELOG
         run: |

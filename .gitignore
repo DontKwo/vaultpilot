@@ -30,6 +30,9 @@ selftest_result.json
 lint_report*.txt
 .toolchain/
 dist-pages/
+ui/node_modules/
+src/vaultpilot/gui/dist/
+target/
 android/.gradle/
 android/build/
 android/app/build/

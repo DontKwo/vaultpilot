@@ -8,7 +8,9 @@
 - `src/vaultpilot/media_ops.py`: SHA-256 manifest, integrity check, date inference, bucketed perceptual duplicates, thumbnails, and safe `.xmp` sidecar writer.
 - `src/vaultpilot/ai_ops.py`: Optional `rclone` pull, `ffmpeg` keyframe extraction, sequential `faster-whisper` transcription, and Ollama VLM requests.
 - `src/vaultpilot/supervisor.py`: Same-origin sanitized telemetry redactor and pipeline control surface.
-- `src/vaultpilot/gui/`: PyWebView desktop launcher with browser fallback, loopback HTTP API bridge, `--self-test`, and `--screenshot`.
+- `src/vaultpilot/gui/`: Loopback HTTP API bridge, `--headless` server, `--self-test`, and `--screenshot`, serving the built React UI from `ui/`.
+- `ui/`: Astryx React 19 + TypeScript web interface compiled into `src/vaultpilot/gui/dist`.
+- `src-tauri/`: Native Tauri v2 desktop wrapper managing the local Python worker cleanly without console flashes.
 
 ## Development Setup
 
@@ -16,6 +18,8 @@
 git clone https://github.com/DontKwo/vaultpilot
 cd vaultpilot
 uv sync --dev
+npm --prefix ui ci
+npm --prefix ui run build
 uv run python -m playwright install chromium
 ```
 

@@ -43,6 +43,20 @@ def _seed_demo(root: Path) -> Path:
         ImageDraw.Draw(img).text((24, 24), "Sample image", fill=(255, 255, 255))
         img.save(target, format="JPEG")
         db.upsert_fts_entry(rel, date_iso, [], {"summary": summary, "tags": tags}, "", media_type="image")
+    db.upsert_audit_item("2022/lake-trip/dock_walkthrough.mp4", "demo_vid_sha", 4096, "video", corrupt=False)
+    db.set_whisper_result(
+        "2022/lake-trip/dock_walkthrough.mp4",
+        "Walk down to the wooden lake dock before sunset.",
+        segments=[{"start": 0.0, "end": 3.5, "text": "Walk down to the wooden lake dock before sunset."}],
+    )
+    db.upsert_fts_entry(
+        "2022/lake-trip/dock_walkthrough.mp4",
+        "2022-07-08",
+        ["Sam"],
+        {"summary": "Evening video walk down the wooden dock by the lake.", "tags": ["lake", "video", "dock"]},
+        "Walk down to the wooden lake dock before sunset.",
+        media_type="video",
+    )
     cfg_path = Path("demo-config.yaml")
     save_config(AppConfig(archive_dir="demo-archive", work_dir="demo-work", immich_dir="demo-immich"), cfg_path)
     return cfg_path.resolve()
@@ -74,7 +88,7 @@ def _capture_pass(
     page: Page = browser.new_page(viewport={"width": width, "height": height}, color_scheme=scheme)
     try:
         page.on("console", _count_error)
-        page.goto(url, wait_until="networkidle")
+        page.goto(url, wait_until="domcontentloaded")
         page.wait_for_function("Boolean(window.VAULTPILOT && window.VAULTPILOT.ready)")
         for idx, tab in enumerate(_TABS, start=1):
             page.click(f'[data-testid="tabs.{tab}"]')

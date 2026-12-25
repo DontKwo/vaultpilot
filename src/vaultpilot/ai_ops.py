@@ -16,14 +16,16 @@ from typing import Any, Callable
 import urllib.error
 import urllib.request
 
-from PIL import Image
-
 from vaultpilot.config import CAPTION_LANGUAGE_PRESETS, AppConfig, load_prompts
 from vaultpilot.db import ArchiveDatabase, wait_if_paused_or_stopped
-from vaultpilot.media_ops import _ensure_heif_registered
-from vaultpilot.tools import build_tool_env, resolve_tool
+from vaultpilot.media_ops import _ensure_heif_registered, segments_to_vtt
+from vaultpilot.tools import build_tool_env, no_window_popen_kwargs, resolve_tool
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _load_pil_image() -> Any:
+    return importlib.import_module("PIL.Image")
 
 
 def list_ollama_models(ollama_url: str, timeout_sec: float = 0.5) -> tuple[bool, list[str]]:
@@ -34,7 +36,7 @@ def list_ollama_models(ollama_url: str, timeout_sec: float = 0.5) -> tuple[bool,
             payload = json.loads(resp.read().decode("utf-8"))
         models = [str(item.get("name", "")) for item in payload.get("models", []) if item.get("name")]
         return True, models
-    except Exception as exc:
+    except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError) as exc:
         _LOGGER.debug("Ollama tags check failed: %s", exc)
         return False, []
 
@@ -54,7 +56,7 @@ def ensure_ollama_running(ollama_url: str, timeout_sec: float = 12.0) -> dict[st
         kwargs["start_new_session"] = True
     try:
         subprocess.Popen([ollama_bin, "serve"], **kwargs)
-    except Exception as exc:
+    except OSError as exc:
         return {"ok": False, "running": False, "models": [], "message": str(exc)}
     deadline = time.monotonic() + timeout_sec
     while time.monotonic() < deadline:
@@ -96,7 +98,7 @@ def ensure_ollama_model(
         if on_progress:
             on_progress(f"Ollama pull {model_name}: {status_text}")
         return {"ok": True, "pulled": True, "model": model_name, "status": status_text}
-    except Exception as exc:
+    except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError) as exc:
         return {"ok": False, "pulled": False, "model": model_name, "message": str(exc)}
 
 
@@ -115,7 +117,7 @@ def ensure_whisper_model(model_name: str, on_progress: Callable[[str], None] | N
             return {"ok": True, "model": model_name, "path": local_path}
         model = whisper_mod.WhisperModel(model_name, device="cpu", compute_type="int8")
         return {"ok": True, "model": model_name, "path": "cached"}
-    except Exception as exc:
+    except (OSError, RuntimeError, ValueError, ImportError) as exc:
         return {"ok": False, "model": model_name, "message": str(exc)}
     finally:
         if model is not None:
@@ -153,7 +155,7 @@ def run_rclone_pull(remote: str, dest_dir: Path, on_progress: Callable[[str], No
         "10s",
         "--stats-one-line",
     ]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=build_tool_env())
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=build_tool_env(), **no_window_popen_kwargs())
     last_line = ""
     assert proc.stdout is not None
     for line in proc.stdout:
@@ -193,6 +195,7 @@ def extract_video_keyframes(video_path: Path, cache_dir: Path, max_frames: int =
         timeout=120,
         check=False,
         env=env,
+        **no_window_popen_kwargs(),
     )
     frames = sorted(cache_dir.glob(f"kf_{tag}_*.jpg"))
     if not frames:
@@ -202,6 +205,7 @@ def extract_video_keyframes(video_path: Path, cache_dir: Path, max_frames: int =
             timeout=120,
             check=False,
             env=env,
+            **no_window_popen_kwargs(),
         )
         frames = sorted(cache_dir.glob(f"kf_{tag}_*.jpg"))
     return frames[:max_frames]
@@ -224,6 +228,63 @@ def _open_whisper_model(whisper_mod: Any, model_name: str, on_progress: Callable
             if on_progress:
                 on_progress(f"Whisper CUDA fallback to CPU int8 ({exc}).")
     return whisper_mod.WhisperModel(model_name, device="cpu", compute_type="int8")
+
+
+def _transcribe_single_video(
+    model: Any,
+    ffmpeg_bin: str,
+    archive_dir: Path,
+    cache_dir: Path,
+    rel: str,
+    db: ArchiveDatabase,
+    env: dict[str, str],
+) -> bool:
+    # Extract 16kHz mono WAV to a hashed temp path, transcribe via Whisper, and write .srt sidecar.
+    video_path = archive_dir / rel
+    wav_tag = hashlib.sha1(rel.encode("utf-8")).hexdigest()[:16]
+    wav_path = cache_dir / f"{wav_tag}.wav"
+    try:
+        res = subprocess.run(
+            [ffmpeg_bin, "-y", "-i", str(video_path), "-vn", "-ac", "1", "-ar", "16000", str(wav_path)],
+            capture_output=True,
+            timeout=300,
+            check=False,
+            env=env,
+            **no_window_popen_kwargs(),
+        )
+        if res.returncode != 0 or not wav_path.is_file():
+            db.set_whisper_result(rel, "", error_code="ffmpeg_audio_extract")
+            return False
+        segments, _ = model.transcribe(str(wav_path), vad_filter=True)
+        srt_lines: list[str] = []
+        text_parts: list[str] = []
+        cue_rows: list[dict[str, Any]] = []
+        for s_idx, seg in enumerate(segments, start=1):
+            text = seg.text.strip()
+            if not text:
+                continue
+            start_s = round(float(seg.start), 3)
+            end_s = round(float(seg.end), 3)
+            text_parts.append(text)
+            cue_rows.append({"start": start_s, "end": end_s, "text": text})
+            srt_lines.append(f"{s_idx}\n{_format_srt_ts(start_s)} --> {_format_srt_ts(end_s)}\n{text}\n")
+        if srt_lines:
+            srt_path = Path(f"{video_path}.srt")
+            tmp_srt = Path(f"{video_path}.srt.tmp")
+            tmp_srt.write_text("\n".join(srt_lines), encoding="utf-8")
+            tmp_srt.replace(srt_path)
+            vtt_path = Path(f"{video_path}.vtt")
+            tmp_vtt = Path(f"{video_path}.vtt.tmp")
+            tmp_vtt.write_text(segments_to_vtt(cue_rows), encoding="utf-8")
+            tmp_vtt.replace(vtt_path)
+        db.set_whisper_result(rel, " ".join(text_parts), error_code="", segments=cue_rows)
+        return True
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
+        _LOGGER.debug("Whisper error on %s: %s", rel, exc)
+        db.set_error_code(rel, "whisper_runtime_error")
+        return False
+    finally:
+        wav_path.unlink(missing_ok=True)
 
 
 def run_stage3_whisper(
@@ -254,44 +315,10 @@ def run_stage3_whisper(
         for idx, row in enumerate(rows, start=1):
             if wait_if_paused_or_stopped(db):
                 break
-            rel = str(row["rel_path"])
-            video_path = archive_dir / rel
-            wav_tag = hashlib.sha1(rel.encode("utf-8")).hexdigest()[:16]
-            wav_path = cache_dir / f"{wav_tag}.wav"
-            try:
-                res = subprocess.run(
-                    [ffmpeg_bin, "-y", "-i", str(video_path), "-vn", "-ac", "1", "-ar", "16000", str(wav_path)],
-                    capture_output=True,
-                    timeout=300,
-                    check=False,
-                    env=env,
-                )
-                if res.returncode != 0 or not wav_path.is_file():
-                    db.set_whisper_result(rel, "", error_code="ffmpeg_audio_extract")
-                    continue
-                segments, _ = model.transcribe(str(wav_path), vad_filter=True)
-                srt_lines: list[str] = []
-                text_parts: list[str] = []
-                for s_idx, seg in enumerate(segments, start=1):
-                    text = seg.text.strip()
-                    if not text:
-                        continue
-                    text_parts.append(text)
-                    srt_lines.append(f"{s_idx}\n{_format_srt_ts(seg.start)} --> {_format_srt_ts(seg.end)}\n{text}\n")
-                if srt_lines:
-                    srt_path = Path(f"{video_path}.srt")
-                    tmp_srt = Path(f"{video_path}.srt.tmp")
-                    tmp_srt.write_text("\n".join(srt_lines), encoding="utf-8")
-                    tmp_srt.replace(srt_path)
-                db.set_whisper_result(rel, " ".join(text_parts), error_code="")
+            if _transcribe_single_video(model, ffmpeg_bin, archive_dir, cache_dir, str(row["rel_path"]), db, env):
                 count += 1
                 if on_progress and (count % 5 == 0 or idx == len(rows)):
                     on_progress(f"Stage 3 Whisper: transcribed {count}/{len(rows)} videos...")
-            except Exception as exc:
-                _LOGGER.debug("Whisper error on %s: %s", rel, exc)
-                db.set_error_code(rel, "whisper_runtime_error")
-            finally:
-                wav_path.unlink(missing_ok=True)
     finally:
         del model
         gc.collect()
@@ -301,9 +328,10 @@ def run_stage3_whisper(
 def encode_image_resized_b64(img_path: Path, max_dim: int = 896) -> str:
     # Resize image in RAM without modifying original file bytes and return base64 JPEG.
     _ensure_heif_registered()
-    with Image.open(img_path) as img:
+    pil_image = _load_pil_image()
+    with pil_image.open(img_path) as img:
         rgb = img.convert("RGB")
-        rgb.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+        rgb.thumbnail((max_dim, max_dim), pil_image.Resampling.LANCZOS)
         buf = io.BytesIO()
         rgb.save(buf, format="JPEG", quality=88)
         return base64.b64encode(buf.getvalue()).decode("ascii")
@@ -464,10 +492,10 @@ def run_stage4_vlm(
             consecutive_req_errors = 0
             if on_progress and (completed % 10 == 0 or idx == len(rows)):
                 on_progress(f"Stage 4 VLM: captioned {completed}/{len(rows)} items...")
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, ValueError):
             consecutive_req_errors = 0
             db.set_error_code(rel, "vlm_json_parse_error")
-        except Exception as exc:
+        except (OSError, urllib.error.URLError, RuntimeError) as exc:
             _LOGGER.debug("VLM error on %s: %s", rel, exc)
             db.set_error_code(rel, "vlm_request_error")
             consecutive_req_errors += 1
