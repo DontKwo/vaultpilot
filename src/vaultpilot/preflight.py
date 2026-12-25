@@ -11,7 +11,7 @@ from typing import Any, Callable
 from vaultpilot.ai_ops import ensure_ollama_model, ensure_ollama_running, ensure_whisper_model, list_ollama_models
 from vaultpilot.config import AppConfig
 from vaultpilot.immich import check_docker_running, get_tailscale_status
-from vaultpilot.tools import build_tool_env, resolve_tool
+from vaultpilot.tools import build_tool_env, no_window_popen_kwargs, resolve_tool
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -20,7 +20,7 @@ def whisper_importable() -> bool:
     # Report whether faster_whisper and its native runtime load in this process.
     try:
         importlib.import_module("faster_whisper")
-    except Exception:
+    except (ImportError, OSError, RuntimeError):
         return False
     return True
 
@@ -47,12 +47,13 @@ def detect_gpu_vram_gb() -> tuple[str, float]:
                 timeout=5,
                 check=False,
                 env=build_tool_env(),
+                **no_window_popen_kwargs(),
             )
             line = res.stdout.strip().splitlines()[0] if res.stdout.strip() else ""
             if "," in line:
                 name, mb_str = [p.strip() for p in line.split(",", 1)]
                 return name, round(float(mb_str) / 1024.0, 2)
-        except Exception as exc:
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
             _LOGGER.debug("NVIDIA GPU check skipped: %s", exc)
     if detect_platform() == "macos" and platform.machine().lower() in ("arm64", "aarch64"):
         try:
@@ -60,7 +61,7 @@ def detect_gpu_vram_gb() -> tuple[str, float]:
             if res.stdout.strip().isdigit():
                 mem_gb = round(int(res.stdout.strip()) / (1024**3), 2)
                 return "Apple Silicon Unified", mem_gb
-        except Exception as exc:
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
             _LOGGER.debug("Apple Silicon memory check skipped: %s", exc)
     return "CPU / Integrated", 0.0
 
@@ -246,7 +247,7 @@ def execute_install_step(step: dict[str, Any], confirmed: bool = False) -> dict[
     if pkg_mgr:
         cmd[0] = pkg_mgr
     try:
-        res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600, check=False, env=build_tool_env())
+        res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600, check=False, env=build_tool_env(), **no_window_popen_kwargs())
     except FileNotFoundError:
         return {"ok": False, "tool": step.get("tool", ""), "message": f"Package manager '{cmd[0]}' not found."}
     except subprocess.TimeoutExpired:

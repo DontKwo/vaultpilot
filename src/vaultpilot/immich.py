@@ -11,7 +11,7 @@ from typing import Any, Callable
 import urllib.parse
 import urllib.request
 
-from vaultpilot.tools import build_tool_env, resolve_tool
+from vaultpilot.tools import build_tool_env, no_window_popen_kwargs, resolve_tool
 
 _LOGGER = logging.getLogger(__name__)
 DEFAULT_IMMICH_VERSION = "v1.132.3"
@@ -68,9 +68,9 @@ def check_docker_running() -> bool:
     if not docker_bin:
         return False
     try:
-        res = subprocess.run([docker_bin, "info"], capture_output=True, text=True, timeout=6, check=False, env=build_tool_env())
+        res = subprocess.run([docker_bin, "info"], capture_output=True, text=True, timeout=6, check=False, env=build_tool_env(), **no_window_popen_kwargs())
         return res.returncode == 0
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -87,9 +87,10 @@ def docker_supports_nvidia() -> bool:
             timeout=6,
             check=False,
             env=build_tool_env(),
+            **no_window_popen_kwargs(),
         )
         return res.returncode == 0 and "nvidia" in res.stdout.lower()
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -226,7 +227,7 @@ def probe_immich_health(url: str = "http://127.0.0.1:2283", timeout_sec: float =
         req = urllib.request.Request(f"{url.rstrip('/')}/api/server/ping", method="GET")
         with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
             return resp.status == 200
-    except Exception:
+    except (OSError, urllib.error.URLError, ValueError):
         return False
 
 
@@ -236,7 +237,7 @@ def get_tailscale_status() -> dict[str, Any]:
     if not ts_bin:
         return {"installed": False, "running": False, "dns_name": "", "auth_url": ""}
     try:
-        res = subprocess.run([ts_bin, "status", "--json"], capture_output=True, text=True, timeout=6, check=False, env=build_tool_env())
+        res = subprocess.run([ts_bin, "status", "--json"], capture_output=True, text=True, timeout=6, check=False, env=build_tool_env(), **no_window_popen_kwargs())
         if res.returncode != 0 or not res.stdout.strip():
             return {"installed": True, "running": False, "dns_name": "", "auth_url": "", "message": res.stderr.strip()}
         data = json.loads(res.stdout)
@@ -253,7 +254,7 @@ def get_tailscale_status() -> dict[str, Any]:
             "auth_url": auth_url,
             "action_hint": hint,
         }
-    except Exception as exc:
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValueError) as exc:
         _LOGGER.debug("Tailscale status failed: %s", exc)
         return {"installed": True, "running": False, "dns_name": "", "auth_url": ""}
 
@@ -274,6 +275,7 @@ def enable_tailscale_serve(port: int = 2283) -> dict[str, Any]:
         timeout=20,
         check=False,
         env=build_tool_env(),
+        **no_window_popen_kwargs(),
     )
     refreshed = get_tailscale_status()
     url = f"https://{refreshed['dns_name']}" if refreshed.get("dns_name") else "http://localhost:2283"
@@ -298,6 +300,7 @@ def start_immich_stack(immich_dir: Path, wait_sec: float = 8.0) -> dict[str, Any
         timeout=300,
         check=False,
         env=build_tool_env(),
+        **no_window_popen_kwargs(),
     )
     ok = res.returncode == 0
     healthy = False
@@ -359,6 +362,7 @@ def fetch_people_from_immich_docker(
             timeout=20,
             check=False,
             env=build_tool_env(),
+            **no_window_popen_kwargs(),
         )
         if res.returncode != 0:
             return {}
@@ -372,7 +376,7 @@ def fetch_people_from_immich_docker(
             if person_name not in names:
                 names.append(person_name)
         return people_map
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return {}
 
 
@@ -429,6 +433,6 @@ def sync_captions_to_immich_api(
                     updated += 1
                     if on_progress and updated % 25 == 0:
                         on_progress(f"Immich API captions: updated {updated} asset(s)...")
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError) as exc:
             errors.append(f"{rel_path}: {exc}")
     return {"ok": len(errors) == 0, "updated": updated, "not_found": not_found, "errors": errors[:20]}

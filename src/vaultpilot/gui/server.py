@@ -20,9 +20,10 @@ import webbrowser
 
 from vaultpilot import __version__
 from vaultpilot.config import load_config
+from vaultpilot.db import ArchiveDatabase
 from vaultpilot.gui.api import VaultPilotApi
 from vaultpilot.gui.theme import WINDOW_BACKGROUND
-from vaultpilot.media_ops import render_thumbnail
+from vaultpilot.media_ops import render_thumbnail, segments_to_vtt, srt_to_vtt
 from vaultpilot.preflight import whisper_importable
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,10 +35,32 @@ _MIME_TYPES: dict[str, str] = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".heic": "image/heic",
+    ".gif": "image/gif",
+    ".mp4": "video/mp4",
+    ".m4v": "video/mp4",
+    ".mov": "video/quicktime",
+    ".webm": "video/webm",
+    ".mkv": "video/x-matroska",
+    ".avi": "video/x-msvideo",
+    ".vtt": "text/vtt; charset=utf-8",
     ".svg": "image/svg+xml",
     ".ico": "image/x-icon",
     ".json": "application/json; charset=utf-8",
 }
+
+
+def _resolve_archive_file(archive_dir: str, rel_path: str) -> Path | None:
+    # Confine requested relative path strictly inside archive_dir.
+    if not archive_dir or not rel_path:
+        return None
+    root_str = os.path.realpath(archive_dir)
+    prefix = root_str if root_str.endswith(os.sep) else f"{root_str}{os.sep}"
+    candidate_str = os.path.realpath(os.path.join(root_str, rel_path))
+    if not candidate_str.startswith(prefix) or not os.path.isfile(candidate_str):
+        return None
+    return Path(candidate_str)
 
 
 def _build_allowed_hosts(port: int, extra_hosts: str = "") -> set[str]:
@@ -76,9 +99,12 @@ def resolve_project_root() -> Path:
 
 
 def _gui_dir() -> Path:
-    frozen_gui = resolve_project_root() / "vaultpilot" / "gui"
+    frozen_gui = resolve_project_root() / "vaultpilot" / "gui" / "dist"
     if frozen_gui.is_dir():
         return frozen_gui
+    local_dist = Path(__file__).resolve().parent / "dist"
+    if local_dist.is_dir():
+        return local_dist
     return Path(__file__).resolve().parent
 
 
@@ -142,6 +168,67 @@ def _make_handler(
                     _LOGGER.debug("Socket drain interrupted before HTTP error: %s", exc)
             self._send(code, body, content_type, close=True)
 
+        def _load_vtt_for_item(self, cfg_now: Any, rel: str, media_file: Path) -> str:
+            vtt_sidecar = Path(f"{media_file}.vtt")
+            if vtt_sidecar.is_file():
+                return vtt_sidecar.read_text(encoding="utf-8", errors="replace")
+            srt_sidecar = Path(f"{media_file}.srt")
+            if srt_sidecar.is_file():
+                return srt_to_vtt(srt_sidecar.read_text(encoding="utf-8", errors="replace"))
+            detail = ArchiveDatabase(cfg_now.resolved_work_dir()).get_item_detail(rel)
+            segs = detail.get("transcript_segments", []) if detail else []
+            return segments_to_vtt(segs)
+
+        def _serve_range_file(self, target: Path) -> None:
+            file_size = target.stat().st_size
+            ctype = _MIME_TYPES.get(target.suffix.lower(), "application/octet-stream")
+            range_header = str(self.headers.get("Range") or "").strip()
+            start = 0
+            end = max(0, file_size - 1)
+            status_code = 200
+            if range_header.startswith("bytes=") and file_size > 0:
+                spec = range_header[len("bytes=") :].split(",", 1)[0].strip()
+                if "-" in spec:
+                    start_s, end_s = spec.split("-", 1)
+                    try:
+                        start = int(start_s) if start_s else max(0, file_size - int(end_s))
+                        end = int(end_s) if (start_s and end_s) else file_size - 1
+                        end = min(end, file_size - 1)
+                        if 0 <= start <= end:
+                            status_code = 206
+                        else:
+                            self.send_response(416)
+                            self.send_header("Content-Range", f"bytes */{file_size}")
+                            self.end_headers()
+                            return
+                    except ValueError:
+                        status_code = 200
+                        start, end = 0, max(0, file_size - 1)
+            length = (end - start + 1) if file_size > 0 else 0
+            self.send_response(status_code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(length))
+            if status_code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if length <= 0:
+                return
+            try:
+                with target.open("rb") as handle:
+                    handle.seek(start)
+                    remaining = length
+                    while remaining > 0:
+                        chunk = handle.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError) as exc:
+                _LOGGER.debug("Media range stream interrupted cleanly: %s", exc)
+
         def do_GET(self) -> None:  # noqa: N802
             if not _request_allowed(self.headers, self.server.server_address[1], extra_hosts=self._extra_hosts()):
                 self._send(403, b"Forbidden", "text/plain", close=True)
@@ -163,6 +250,31 @@ def _make_handler(
                     self._send(404, b"Not found", "text/plain")
                 else:
                     self._send(200, jpeg, "image/jpeg")
+                return
+            if path_part == "media":
+                qs = urllib.parse.parse_qs(self.path.partition("?")[2])
+                if not self._token_valid(qs.get("token", [""])[0]):
+                    self._send(403, b"Forbidden", "text/plain", close=True)
+                    return
+                media_file = _resolve_archive_file(load_config(config_path).archive_dir, qs.get("rel", [""])[0])
+                if media_file is None:
+                    self._send(404, b"Not found", "text/plain")
+                    return
+                self._serve_range_file(media_file)
+                return
+            if path_part == "subtitles":
+                qs = urllib.parse.parse_qs(self.path.partition("?")[2])
+                if not self._token_valid(qs.get("token", [""])[0]):
+                    self._send(403, b"Forbidden", "text/plain", close=True)
+                    return
+                rel = qs.get("rel", [""])[0]
+                cfg_now = load_config(config_path)
+                media_file = _resolve_archive_file(cfg_now.archive_dir, rel)
+                if media_file is None:
+                    self._send(404, b"Not found", "text/plain")
+                    return
+                vtt_text = self._load_vtt_for_item(cfg_now, rel, media_file)
+                self._send(200, vtt_text.encode("utf-8"), "text/vtt; charset=utf-8")
                 return
             target = allowed_assets.get(path_part)
             if target is None or not target.is_file():
@@ -290,6 +402,11 @@ def detect_webview_backend() -> str:
     return "browser"
 
 
+def _run_browser_headless(args: list[str], timeout_sec: int) -> subprocess.CompletedProcess[str]:
+    win_flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform.startswith("win") else {}
+    return subprocess.run(args, capture_output=True, text=True, timeout=timeout_sec, check=False, **win_flags)
+
+
 def run_self_test(config_path: Path | None = None, out_path: Path | None = None) -> int:
     # Verify GUI HTTP serving, API state retrieval, and headless browser DOM readiness.
     server, url, api = start_local_server(config_path=config_path)
@@ -310,12 +427,9 @@ def run_self_test(config_path: Path | None = None, out_path: Path | None = None)
             dom_text = ""
             with tempfile.TemporaryDirectory(prefix="vaultpilot-selftest-", ignore_cleanup_errors=True) as profile_dir:
                 try:
-                    res = subprocess.run(
+                    res = _run_browser_headless(
                         [browser, "--headless", "--disable-gpu", f"--user-data-dir={profile_dir}", "--virtual-time-budget=2500", "--dump-dom", url],
-                        capture_output=True,
-                        text=True,
-                        timeout=60,
-                        check=False,
+                        timeout_sec=60,
                     )
                     dom_text = res.stdout
                 except subprocess.TimeoutExpired:
@@ -353,7 +467,7 @@ def capture_screenshot(output_path: Path, config_path: Path | None = None, width
         browser = _find_browser()
         if not browser:
             return 1
-        subprocess.run(
+        _run_browser_headless(
             [
                 browser,
                 "--headless",
@@ -363,9 +477,7 @@ def capture_screenshot(output_path: Path, config_path: Path | None = None, width
                 f"--screenshot={output_path.resolve()}",
                 url,
             ],
-            capture_output=True,
-            timeout=30,
-            check=False,
+            timeout_sec=30,
         )
         time.sleep(0.5)
         return 0 if output_path.is_file() else 1
@@ -389,11 +501,15 @@ def _serve_in_browser(server: ThreadingHTTPServer, url: str) -> int:
 
 
 def launch_desktop_gui(config_path: Path | None = None) -> int:
-    # Start PyWebView desktop application window bound to VaultPilotApi.
+    # Start native webview when pywebview is present, otherwise serve the local dashboard in the browser.
     server, url, api = start_local_server(config_path=config_path)
-    if detect_webview_backend() == "browser" or os.environ.get("VAULTPILOT_BROWSER") == "1":
+    if (
+        detect_webview_backend() == "browser"
+        or os.environ.get("VAULTPILOT_BROWSER") == "1"
+        or importlib.util.find_spec("webview") is None
+    ):
         return _serve_in_browser(server, url)
-    import webview  # noqa: 13 (lazy PyWebView load skips CLR/GTK initialization during CLI or self-test)
+    import webview  # noqa: 13 (optional fallback GUI toolkit when running legacy Python desktop mode)
 
     icon_file = _assets_dir() / ("icon.ico" if sys.platform == "win32" else "icon.png")
     window_kwargs: dict[str, Any] = {

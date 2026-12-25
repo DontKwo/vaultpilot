@@ -1,14 +1,17 @@
 """Desktop PyWebView JS bridge and shared non-blocking application controller for VaultPilot."""
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
+from http.server import ThreadingHTTPServer
+import importlib
+import importlib.util
+from pathlib import Path
 import subprocess
 import sys
 import threading
 import time
-import urllib.parse
-from collections.abc import Callable
-from dataclasses import asdict
-from http.server import ThreadingHTTPServer
-from pathlib import Path
 from typing import Any
+import urllib.parse
 
 from vaultpilot.config import (
     AppConfig,
@@ -29,8 +32,9 @@ from vaultpilot.immich import (
     probe_immich_health,
     start_immich_stack,
 )
-from vaultpilot.media_ops import remove_own_sidecars
+from vaultpilot.media_ops import classify_media_type, probe_media_metadata, remove_own_sidecars, write_item_xmp_sidecar
 from vaultpilot.orchestrator import preview_pipeline_dry_run, run_autopilot, run_diff_sync, run_full_pipeline
+from vaultpilot.portable import prepare_portable_drive_bundle
 from vaultpilot.preflight import (
     apply_recommended_models,
     execute_install_step,
@@ -98,12 +102,16 @@ class VaultPilotApi:
         )
 
     def _run_probe(self, cfg: AppConfig) -> dict[str, Any]:
-        # Collect slow environment facts: tools, Ollama, Docker, Tailscale, Immich health.
-        return {
-            "preflight": self._inspect_cfg_tools(cfg),
-            "tailscale": get_tailscale_status(),
-            "immich_healthy": probe_immich_health("http://127.0.0.1:2283", timeout_sec=0.4),
-        }
+        # Collect slow environment facts concurrently so initial dashboard state never stalls.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            fut_preflight = pool.submit(self._inspect_cfg_tools, cfg)
+            fut_tailscale = pool.submit(get_tailscale_status)
+            fut_immich = pool.submit(probe_immich_health, "http://127.0.0.1:2283", 0.4)
+            return {
+                "preflight": fut_preflight.result(),
+                "tailscale": fut_tailscale.result(),
+                "immich_healthy": fut_immich.result(),
+            }
 
     def _publish_probe(self, probe_data: dict[str, Any], key: tuple[str, ...]) -> dict[str, Any]:
         # Publish environment snapshot under _probe_lock and return a shallow copy.
@@ -189,6 +197,7 @@ class VaultPilotApi:
             last_result = dict(self._last_job_result)
             bridge_url = self._bridge_url
         crash_recovery = (not running) and telemetry.get("stage", "idle") not in {"idle"}
+        portable_viewer = bool(cfg.archive_dir and (Path(cfg.archive_dir) / "VaultPilot_Library.html").is_file())
         return {
             "config": _public_config(cfg),
             "ai_endpoint_local": _is_loopback_url(cfg.ollama_url),
@@ -199,6 +208,7 @@ class VaultPilotApi:
             "facets": facets,
             "tailscale": env["tailscale"],
             "immich_healthy": env["immich_healthy"],
+            "portable_viewer_exists": portable_viewer,
             "bridge_url": bridge_url,
             "running": running,
             "active_job": active_job,
@@ -224,9 +234,10 @@ class VaultPilotApi:
         return {"ok": True, "config": _public_config(cfg)}
 
     def browse_folder(self, initial_dir: str = "") -> dict[str, Any]:
-        # Open native folder picker inside PyWebView, falling back cleanly in headless browsers.
-        import webview  # noqa: 13 (lazy GUI toolkit import keeps headless startup instant)
-
+        # Open native folder picker when PyWebView window exists, falling back cleanly in headless/Tauri mode.
+        if importlib.util.find_spec("webview") is None:
+            return {"ok": False, "headless": True, "message": "Enter folder path directly in headless mode."}
+        webview = importlib.import_module("webview")
         if not webview.windows:
             return {"ok": False, "headless": True, "message": "Enter folder path directly in headless mode."}
         dialog_mode = webview.FileDialog.FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
@@ -287,7 +298,7 @@ class VaultPilotApi:
         self,
         payload: dict[str, Any] | None = None,
         confirmed_system: bool = False,
-        include_immich: bool = True,
+        include_immich: bool = False,
         include_backup: bool = False,
         verify_backup: bool = True,
     ) -> dict[str, Any]:
@@ -478,12 +489,86 @@ class VaultPilotApi:
         cfg = load_config(self._config_path)
         return {"ok": True, "control": apply_control_action(cfg, action)}
 
-    def search_archive(self, query: str, limit: int = 40, year: str = "", media_type: str = "") -> dict[str, Any]:
-        # Query local SQLite FTS5 index with optional year/type filters and facet lists.
+    def search_archive(
+        self,
+        query: str,
+        limit: int = 40,
+        year: str = "",
+        media_type: str = "",
+        person: str = "",
+        tag: str = "",
+    ) -> dict[str, Any]:
+        # Query local SQLite FTS5 index with year, type, person, and tag filters plus updated facets.
         cfg = load_config(self._config_path)
         db = ArchiveDatabase(cfg.resolved_work_dir())
-        results = db.search_fts(query, limit=limit, year=year, media_type=media_type)
+        results = db.search_fts(query, limit=limit, year=year, media_type=media_type, person=person, tag=tag)
         return {"ok": True, "count": len(results), "results": results, "facets": db.get_search_facets()}
+
+    def get_media_detail(self, rel_path: str) -> dict[str, Any]:
+        # Return full metadata, people, tags, technical stats, sidecars, and timestamped video transcript cues.
+        cfg = load_config(self._config_path)
+        db = ArchiveDatabase(cfg.resolved_work_dir())
+        detail = db.get_item_detail(rel_path)
+        if detail is None:
+            return {"ok": False, "message": "Item not found in archive index."}
+        sidecars: dict[str, bool] = {"xmp": False, "srt": False, "vtt": False}
+        if cfg.archive_dir:
+            root = Path(cfg.archive_dir).resolve()
+            candidate = (root / rel_path).resolve()
+            if candidate.is_relative_to(root) and candidate.is_file():
+                if not detail.get("media_meta"):
+                    probed = probe_media_metadata(candidate, classify_media_type(candidate))
+                    if probed:
+                        detail["media_meta"] = probed
+                        db.set_media_meta(rel_path, probed)
+                sidecars = {
+                    "xmp": Path(f"{candidate}.xmp").is_file() or candidate.with_suffix(".xmp").is_file(),
+                    "srt": Path(f"{candidate}.srt").is_file(),
+                    "vtt": Path(f"{candidate}.vtt").is_file(),
+                }
+        detail["sidecars"] = sidecars
+        return {"ok": True, "item": detail}
+
+    def update_item_metadata(self, rel_path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        # Save user edits to people names, tags, summary, or event type and rewrite the item XMP sidecar.
+        cfg = load_config(self._config_path)
+        db = ArchiveDatabase(cfg.resolved_work_dir())
+        updated = db.update_item_user_metadata(
+            rel_path,
+            people=payload.get("people") if isinstance(payload.get("people"), list) else None,
+            tags=payload.get("tags") if isinstance(payload.get("tags"), list) else None,
+            summary=str(payload["summary"]) if "summary" in payload else None,
+            detailed_description=str(payload["detailed_description"]) if "detailed_description" in payload else None,
+            event_type=str(payload["event_type"]) if "event_type" in payload else None,
+        )
+        if cfg.archive_dir:
+            root = Path(cfg.archive_dir).resolve()
+            candidate = (root / rel_path).resolve()
+            if candidate.is_relative_to(root) and candidate.is_file():
+                write_item_xmp_sidecar(
+                    candidate,
+                    rel_path,
+                    str(updated.get("date_iso") or ""),
+                    list(updated.get("people") or []),
+                    dict(updated.get("vlm") or {}),
+                    str(updated.get("transcript_text") or ""),
+                    db.work_dir / "sidecar_backups",
+                    merge_foreign=cfg.merge_existing_sidecars,
+                )
+                db.set_xmp_done(rel_path)
+        return {"ok": True, "item": updated, "facets": db.get_search_facets()}
+
+    def prepare_portable_drive(self, copy_binaries: bool = False) -> dict[str, Any]:
+        # Generate self-contained offline viewer HTML, portable config, and drive launchers inside archive_dir.
+        cfg = load_config(self._config_path)
+        if not cfg.archive_dir:
+            return {"ok": False, "message": "Select an Archive Folder first before creating a portable drive bundle."}
+        try:
+            res = prepare_portable_drive_bundle(cfg, copy_app_binaries=bool(copy_binaries))
+            self._append_log("storage", f"Prepared portable drive viewer ({res.get('indexed_items', 0)} items).")
+            return res
+        except ValueError as exc:
+            return {"ok": False, "message": str(exc)}
 
     def open_media_location(self, rel_path: str) -> dict[str, Any]:
         # Reveal a searched local archive item inside OS Explorer/Finder cleanly.
@@ -495,7 +580,7 @@ class VaultPilotApi:
         if not target.is_relative_to(root) or not target.exists():
             return {"ok": False, "message": "File is missing from archive."}
         if sys.platform.startswith("win"):
-            subprocess.Popen(["explorer", "/select,", str(target)])
+            subprocess.Popen(["explorer", "/select,", str(target)], creationflags=subprocess.CREATE_NO_WINDOW)
         elif sys.platform == "darwin":
             subprocess.Popen(["open", "-R", str(target)])
         else:

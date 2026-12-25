@@ -4,10 +4,18 @@ import json
 from pathlib import Path
 import sys
 import time
+from typing import Any
 
 from vaultpilot import __version__
 from vaultpilot.config import CAPTION_LANGUAGE_PRESETS, AppConfig, load_config, load_prompts, reset_prompts, save_config, save_prompts
-from vaultpilot.orchestrator import run_full_pipeline
+
+run_full_pipeline: Any = None
+
+
+def _load_orchestrator_fn(name: str) -> Any:
+    import importlib  # noqa: 13
+
+    return getattr(importlib.import_module("vaultpilot.orchestrator"), name)
 
 
 def _cmd_autopilot(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
@@ -41,7 +49,7 @@ def _cmd_autopilot(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | No
     result = run_autopilot(
         cfg,
         confirmed_system=bool(args.yes_system),
-        include_immich=not bool(args.skip_immich),
+        include_immich=bool(getattr(args, "include_immich", False) and not bool(args.skip_immich)),
         include_backup=bool(cfg.backup_dir and not args.skip_backup),
         verify_backup=bool(args.verify_backup),
         apply_hardware_defaults=False,
@@ -162,7 +170,8 @@ def _cmd_run(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) ->
         return 0 if preview.get("ok") else 1
     save_config(cfg, cfg_path)
     stages = args.stages.split(",") if args.stages else None
-    result = run_full_pipeline(cfg, stages=stages, write_exif=bool(args.write_exif), on_event=print)
+    run_fn = run_full_pipeline if run_full_pipeline is not None else _load_orchestrator_fn("run_full_pipeline")
+    result = run_fn(cfg, stages=stages, write_exif=bool(args.write_exif), on_event=print)
     print(json.dumps(result, indent=2))
     has_failure = result.get("ok") is False or any(
         isinstance(stage_out, dict) and stage_out.get("ok") is False for stage_out in result.values()
@@ -295,6 +304,23 @@ def _cmd_sidecars(cfg: AppConfig, args: argparse.Namespace) -> int:
     return 1
 
 
+def _cmd_portable(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
+    from vaultpilot.portable import prepare_portable_drive_bundle  # noqa: 13
+
+    # Export portable config, self-contained HTML library viewer, and double-click drive launchers.
+    if args.archive:
+        cfg.archive_dir = args.archive
+    cfg.portable_mode = True
+    save_config(cfg, cfg_path)
+    res = prepare_portable_drive_bundle(
+        cfg,
+        copy_app_binaries=bool(args.copy_app),
+        redacted=bool(args.redacted),
+    )
+    print(json.dumps(res, indent=2))
+    return 0 if res.get("ok") else 1
+
+
 def _cmd_supervisor(cfg: AppConfig, args: argparse.Namespace, cfg_path: Path | None) -> int:
     from vaultpilot.supervisor import apply_control_action, get_sanitized_status, start_supervisor_bridge  # noqa: 13
 
@@ -341,6 +367,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Build CLI argument parser supporting Autopilot, GUI, setup, storage, Immich, and supervisor bridge.
     parser = argparse.ArgumentParser(prog="vaultpilot", description="VaultPilot local media archive AI orchestrator")
     parser.add_argument("--config", type=str, default=None, help="Path to config.yaml override")
+    parser.add_argument("--archive", type=str, default=None, help="Open or run directly against this folder or external drive")
     parser.add_argument("--version", action="version", version=f"vaultpilot {__version__}")
     parser.add_argument("--self-test", action="store_true", help="Run GUI/API self-test and exit")
     parser.add_argument("--screenshot", type=str, default=None, help="Capture GUI screenshot to PNG path")
@@ -361,6 +388,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_auto.add_argument("--cloudflare-token", type=str, default="")
     p_auto.add_argument("--write-exif", action="store_true")
     p_auto.add_argument("--yes-system", action="store_true")
+    p_auto.add_argument("--include-immich", action="store_true", help="Also generate and start optional Docker Immich containers")
     p_auto.add_argument("--skip-immich", action="store_true")
     p_auto.add_argument("--skip-backup", action="store_true")
     p_auto.add_argument("--auto-models", action="store_true", help="Apply hardware VRAM model sizing automatically")
@@ -453,6 +481,11 @@ def build_parser() -> argparse.ArgumentParser:
     sc_rem.add_argument("--archive", type=str, default="")
     sc_rem.add_argument("--dry-run", action="store_true")
 
+    p_port = sub.add_parser("portable", help="Make a folder or external drive self-contained with offline viewer and launchers")
+    p_port.add_argument("--archive", type=str, default="")
+    p_port.add_argument("--copy-app", action="store_true", help="Copy desktop binary folder into <archive>/.vaultpilot/bin")
+    p_port.add_argument("--redacted", action="store_true", help="Omit absolute paths from stdout JSON")
+
     p_sup = sub.add_parser("supervisor", help="Sanitized telemetry, prompts, and airgap HTTP bridge")
     sup_sub = p_sup.add_subparsers(dest="sup_cmd", required=True)
     sup_sub.add_parser("status", help="Show sanitized counts, VRAM, stage, and error histogram")
@@ -477,6 +510,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     cfg_path = Path(args.config) if args.config else None
+    if args.archive and cfg_path is None and not args.command:
+        drive_cfg = Path(args.archive).resolve() / ".vaultpilot" / "config.yaml"
+        cfg_obj = load_config(drive_cfg) if drive_cfg.is_file() else load_config(None)
+        cfg_obj.archive_dir = str(Path(args.archive).resolve())
+        cfg_obj.portable_mode = True
+        cfg_path = drive_cfg
+        save_config(cfg_obj, cfg_path)
 
     if args.self_test or args.screenshot or args.headless or not args.command:
         from vaultpilot.gui.server import capture_screenshot, launch_desktop_gui, run_self_test, start_local_server  # noqa: 13
@@ -487,7 +527,7 @@ def main(argv: list[str] | None = None) -> int:
             return capture_screenshot(Path(args.screenshot), config_path=cfg_path)
         if args.headless:
             _, url, _ = start_local_server(config_path=cfg_path, port=args.port, host=args.host)
-            print(f"VaultPilot web dashboard serving at {url}")
+            print(f"VaultPilot web dashboard serving at {url}", flush=True)
             try:
                 while True:
                     time.sleep(1)
@@ -514,6 +554,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_storage(cfg, args)
     if args.command == "sidecars":
         return _cmd_sidecars(cfg, args)
+    if args.command == "portable":
+        return _cmd_portable(cfg, args, cfg_path)
     if args.command == "supervisor":
         return _cmd_supervisor(cfg, args, cfg_path)
     return 1

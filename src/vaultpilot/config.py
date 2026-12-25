@@ -1,11 +1,15 @@
 """Configuration and prompt schema management for VaultPilot."""
 from dataclasses import asdict, dataclass
+import importlib
 from pathlib import Path
 import shutil
 import sys
 import threading
 from typing import Any
-import yaml
+
+
+def _load_yaml() -> Any:
+    return importlib.import_module("yaml")
 
 _CONFIG_IO_LOCK = threading.Lock()
 
@@ -67,7 +71,8 @@ class AppConfig:
     enable_lossless_jpeg: bool = False
     write_exif_dates: bool = False
     auto_mirror_backup: bool = False
-    autopilot_include_immich: bool = True
+    autopilot_include_immich: bool = False
+    portable_mode: bool = True
     prompts_file: str = ""
     ui_theme: str = "system"
     caption_language: str = "en"
@@ -78,9 +83,11 @@ class AppConfig:
     allowed_hosts: str = ""
 
     def resolved_work_dir(self) -> Path:
-        # Return SSD working directory defaulting to ~/.vaultpilot/work.
+        # Return configured work directory, portable drive folder <archive>/.vaultpilot/work, or user home default.
         if self.work_dir:
             return Path(self.work_dir)
+        if self.portable_mode and self.archive_dir:
+            return Path(self.archive_dir) / ".vaultpilot" / "work"
         return Path.home() / ".vaultpilot" / "work"
 
     def resolved_immich_dir(self) -> Path:
@@ -111,22 +118,36 @@ def _atomic_write_yaml(target: Path, payload: dict[str, Any], allow_unicode: boo
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp_file = target.with_suffix(".yaml.tmp")
     with _CONFIG_IO_LOCK:
-        tmp_file.write_text(yaml.safe_dump(payload, sort_keys=False, allow_unicode=allow_unicode), encoding="utf-8")
+        yaml_mod = _load_yaml()
+        tmp_file.write_text(yaml_mod.safe_dump(payload, sort_keys=False, allow_unicode=allow_unicode), encoding="utf-8")
         tmp_file.replace(target)
         if not sys.platform.startswith("win"):
             target.chmod(0o600)
     return target
 
 
+def _resolve_portable_paths(cfg: AppConfig, cfg_target: Path) -> AppConfig:
+    # Resolve drive-relative '.' paths inside <archive>/.vaultpilot/config.yaml across changing drive letters.
+    if cfg_target.parent.name != ".vaultpilot":
+        return cfg
+    drive_root = cfg_target.parent.parent.resolve()
+    if cfg.archive_dir.strip() in {".", "./"}:
+        cfg.archive_dir = str(drive_root)
+    if cfg.work_dir and not Path(cfg.work_dir).is_absolute():
+        cfg.work_dir = str((drive_root / cfg.work_dir).resolve())
+    return cfg
+
+
 def load_config(path: Path | None = None) -> AppConfig:
     # Load YAML config into AppConfig, filling defaults safely for omitted or malformed entries.
     target = path or default_config_path()
+    yaml_mod = _load_yaml()
     with _CONFIG_IO_LOCK:
         if not target.is_file():
             return AppConfig()
         try:
-            raw = yaml.safe_load(target.read_text(encoding="utf-8"))
-        except yaml.YAMLError:
+            raw = yaml_mod.safe_load(target.read_text(encoding="utf-8"))
+        except yaml_mod.YAMLError:
             keep = unreadable_copy_path(target)
             if not keep.exists():
                 shutil.copy2(target, keep)
@@ -135,7 +156,7 @@ def load_config(path: Path | None = None) -> AppConfig:
         return AppConfig()
     valid_keys = set(asdict(AppConfig()).keys())
     filtered: dict[str, Any] = {key: setting_val for key, setting_val in raw.items() if key in valid_keys}
-    return AppConfig(**filtered)
+    return _resolve_portable_paths(AppConfig(**filtered), target)
 
 
 def apply_config_updates(cfg: AppConfig, updates: dict[str, Any]) -> AppConfig:
@@ -197,10 +218,11 @@ def load_prompts(cfg: AppConfig) -> dict[str, str]:
         data = {"version": "1", "system_prompt": DEFAULT_SYSTEM_PROMPT, "user_prompt": DEFAULT_USER_PROMPT}
         save_prompts(cfg, data["system_prompt"], data["user_prompt"], version="1")
         return data
+    yaml_mod = _load_yaml()
     try:
         with _CONFIG_IO_LOCK:
-            raw = yaml.safe_load(target.read_text(encoding="utf-8"))
-    except yaml.YAMLError:
+            raw = yaml_mod.safe_load(target.read_text(encoding="utf-8"))
+    except yaml_mod.YAMLError:
         raw = {}
     if not isinstance(raw, dict):
         raw = {}

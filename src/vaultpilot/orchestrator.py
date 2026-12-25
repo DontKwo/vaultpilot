@@ -24,6 +24,7 @@ from vaultpilot.media_ops import (
     run_stage2_dupes,
     run_stage5_xmp_and_fts,
 )
+from vaultpilot.portable import prepare_portable_drive_bundle
 from vaultpilot.preflight import apply_recommended_models, inspect_tools, run_auto_setup
 from vaultpilot.storage import evaluate_drive_health, mirror_archive_backup
 
@@ -184,6 +185,9 @@ def run_full_pipeline(
                     api_items,
                     on_progress=emit,
                 )
+            if cfg.portable_mode and archive_dir.is_dir():
+                emit("Updating self-contained portable drive viewer and launchers...")
+                summary["portable"] = prepare_portable_drive_bundle(cfg, redacted=True)
 
         db.set_control_stage("idle")
         all_ok = all(not (isinstance(stage_out, dict) and stage_out.get("ok") is False) for stage_out in summary.values())

@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from typing import Any, Callable
 
-from vaultpilot.tools import build_tool_env, resolve_tool
+from vaultpilot.tools import build_tool_env, no_window_popen_kwargs, resolve_tool
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,7 +27,7 @@ def is_admin() -> bool:
     if platform.system().lower() == "windows":
         try:
             return bool(ctypes.windll.shell32.IsUserAnAdmin())
-        except Exception:
+        except (AttributeError, OSError):
             return False
     return hasattr(os, "geteuid") and os.geteuid() == 0
 
@@ -50,7 +50,7 @@ def list_storage_volumes() -> list[dict[str, Any]]:
             "Select-Object DriveLetter,FileSystemLabel,FileSystem,SizeRemaining,Size | ConvertTo-Json"
         )
         try:
-            res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=10, check=False)
+            res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], capture_output=True, text=True, timeout=10, check=False, **no_window_popen_kwargs())
             raw = json.loads(res.stdout or "[]")
             rows = raw if isinstance(raw, list) else [raw]
             out: list[dict[str, Any]] = []
@@ -70,7 +70,7 @@ def list_storage_volumes() -> list[dict[str, Any]]:
                     }
                 )
             return out
-        except Exception as exc:
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError, ValueError) as exc:
             _LOGGER.debug("Windows Get-Volume fallback: %s", exc)
     elif sys_name == "linux" and resolve_tool("lsblk"):
         lsblk_bin = resolve_tool("lsblk") or "lsblk"
@@ -209,7 +209,7 @@ def execute_format_volume(
             "message": "Windows volume formatting requires Administrator privileges. Re-launch VaultPilot as Administrator or run the previewed PowerShell command in an elevated shell.",
             "cmd": plan["cmd"],
         }
-    res = subprocess.run(plan["cmd"], capture_output=True, text=True, timeout=600, check=False, env=build_tool_env())
+    res = subprocess.run(plan["cmd"], capture_output=True, text=True, timeout=600, check=False, env=build_tool_env(), **no_window_popen_kwargs())
     return {"ok": res.returncode == 0, "returncode": res.returncode, "stdout": res.stdout[-1200:], "stderr": res.stderr[-1200:]}
 
 

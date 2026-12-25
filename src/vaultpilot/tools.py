@@ -3,6 +3,15 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import subprocess
+from typing import Any
+
+
+def no_window_popen_kwargs() -> dict[str, Any]:
+    # Suppress transient console window flashes when launching background tools on Windows.
+    if os.name == "nt":
+        return {"creationflags": int(getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))}
+    return {}
 
 
 def _windows_candidate_dirs() -> list[Path]:

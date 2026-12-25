@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-_GUI_DIR = Path(__file__).resolve().parents[1] / "src" / "vaultpilot" / "gui"
-_THEME_CSS = (_GUI_DIR / "theme.css").read_text(encoding="utf-8")
-_STYLES_CSS = (_GUI_DIR / "styles.css").read_text(encoding="utf-8")
+_STYLES_DIR = Path(__file__).resolve().parents[1] / "ui" / "src" / "styles"
+_THEME_CSS = (_STYLES_DIR / "theme.css").read_text(encoding="utf-8")
+_STYLES_CSS = (_STYLES_DIR / "app.css").read_text(encoding="utf-8")
 _BLOCKS = {
     "dark": re.search(r":root\s*\{(.*?)\}", _THEME_CSS, re.DOTALL),
     "light": re.search(r':root\[data-theme="light"\]\s*\{(.*?)\}', _THEME_CSS, re.DOTALL),

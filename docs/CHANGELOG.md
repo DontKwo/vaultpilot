@@ -28,6 +28,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Releases are cut from tags and ship `SHA256SUMS.txt` and an SBOM.
 
 ### Added
+- Native Tauri v2 desktop host with React 19 UI across Desktop, Web preview, and Android.
+- Built-in Media Library & Video Transcript Viewer supporting HTTP Range video streaming (`/media`), WebVTT closed captions (`/subtitles` + `.vtt` sidecars), interactive clickable timestamped transcripts, full technical/EXIF/AI metadata inspection, Person/Tag filters, and live People/Tag/Summary editing persisted back to SQLite FTS5 and `.xmp` sidecars.
+- Self-contained portable drive mode (`portable_mode` and `vaultpilot portable`) storing the index inside `<archive>/.vaultpilot/work`, generating `VaultPilot_Library.html` offline viewer and `Launch_VaultPilot.bat/.sh` drive launchers, and making Docker Immich strictly optional.
 - Light theme and a theme button.
 - Thumbnails in search results.
 - `vaultpilot --version`, `--port` for `--headless`, and a browser fallback when no window backend exists.

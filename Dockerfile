@@ -1,3 +1,12 @@
+FROM node:22-alpine AS ui-builder
+
+WORKDIR /ui
+COPY ui/package.json ./
+RUN npm install --no-audit --no-fund
+COPY ui ./
+COPY assets/logo.png ./public/logo.png
+RUN npm run build
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -17,6 +26,7 @@ WORKDIR /app
 COPY pyproject.toml README.md main.py ./
 COPY src ./src
 COPY assets ./assets
+COPY --from=ui-builder /src/vaultpilot/gui/dist ./src/vaultpilot/gui/dist
 
 RUN pip install --no-cache-dir .
 

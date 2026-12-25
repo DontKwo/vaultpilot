@@ -9,7 +9,7 @@ from typing import Any
 
 from vaultpilot.config import AppConfig, load_config, load_prompts, reset_prompts, save_prompts
 from vaultpilot.db import ArchiveDatabase
-from vaultpilot.tools import build_tool_env, resolve_tool
+from vaultpilot.tools import build_tool_env, no_window_popen_kwargs, resolve_tool
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_BODY_BYTES = 1_048_576
@@ -38,12 +38,13 @@ def _read_gpu_vram_telemetry() -> dict[str, Any]:
             timeout=5,
             check=False,
             env=build_tool_env(),
+            **no_window_popen_kwargs(),
         )
         line = res.stdout.strip().splitlines()[0] if res.stdout.strip() else ""
         if "," in line:
             used_s, total_s = [p.strip() for p in line.split(",", 1)]
             return {"gpu_present": True, "vram_used_mb": int(used_s), "vram_total_mb": int(total_s)}
-    except Exception as exc:
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
         _LOGGER.debug("GPU VRAM probe skipped: %s", exc)
     return {"gpu_present": False, "vram_used_mb": 0, "vram_total_mb": 0}
 
@@ -181,7 +182,7 @@ def start_supervisor_bridge(
                 data = json.loads(raw.decode("utf-8"))
                 if not isinstance(data, dict):
                     raise ValueError("JSON object expected.")
-            except Exception as exc:
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
                 self._send_json(400, {"ok": False, "error": "invalid_json", "message": str(exc)})
                 return
 

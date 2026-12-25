@@ -1,3 +1,4 @@
+/* Central Astryx design tokens and motion rules for VaultPilot. */
 :root {
   color-scheme: dark;
   --bg: #0b1120;
@@ -36,7 +37,7 @@
   --px-16: 16px;
   --px-18: 18px;
   --px-20: 20px;
-  --px-32: 32px;
+  --px-28: 28px;
   --px-36: 36px;
   --px-44: 44px;
   --px-64: 64px;
@@ -46,18 +47,24 @@
   --px-150: 150px;
   --px-260: 260px;
   --px-280: 280px;
+  --px-320: 320px;
+  --px-520: 520px;
+  --px-560: 560px;
   --px-999: 999px;
+  --px-1120: 1120px;
   --px-1240: 1240px;
   --motion-frequent: 90ms;
   --motion-standard: 180ms;
+  --motion-rare: 260ms;
   --motion-spring: cubic-bezier(0.22, 1, 0.36, 1);
-  --scrim: rgba(6, 10, 20, 0.66);
+  --scrim: color-mix(in srgb, #060a14 68%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --motion-frequent: 0ms;
-    --motion-standard: 0ms;
+    --motion-frequent: 1ms;
+    --motion-standard: 1ms;
+    --motion-rare: 1ms;
   }
 }
 
