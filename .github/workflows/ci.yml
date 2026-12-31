@@ -1,0 +1,501 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Clone ai-dev-tools at a pinned commit
+        run: |
+          git clone https://github.com/DontKwo/ai-dev-tools.git "${{ runner.temp }}/_aitools"
+          git -C "${{ runner.temp }}/_aitools" checkout 6b7ec558fa8ff623aa1bc9442b9249c9d5afa237
+      - name: Build and test Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+          npm --prefix ui test
+      - name: Install Python dependencies
+        run: uv sync --dev --locked
+      - name: Strict linter and link check
+        run: |
+          if ! uv run --no-project python "${{ runner.temp }}/_aitools/scripts/ai_linter.py" . --level strict --full --no-cache; then
+            cat "${{ runner.temp }}/_aitools/scripts"/lint_report_*.txt || true
+            exit 1
+          fi
+          uv run --no-project python "${{ runner.temp }}/_aitools/scripts/link_checker.py" .
+      - name: Tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          PYTHONPATH: src
+        run: |
+          pkg="v$(uv run python -c 'import vaultpilot; print(vaultpilot.__version__)')"
+          test "$pkg" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match package version $pkg"; exit 1; }
+      - name: Compute Next SemVer Release Version
+        id: ver
+        shell: python
+        env:
+          PYTHONPATH: src
+        run: |
+          import os, re, subprocess
+          subprocess.run(["git", "fetch", "--tags", "--force"], check=False)
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/v"):
+              ver_str = ref[len("refs/tags/v"):]
+          else:
+              raw_tags = subprocess.check_output(["git", "tag", "--list", "v*"], text=True).splitlines()
+              semvers = []
+              for t in raw_tags:
+                  m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)$", t.strip())
+                  if m:
+                      semvers.append(tuple(int(x) for x in m.groups()))
+              base = max(semvers) if semvers else (0, 4, 0)
+              import vaultpilot
+              declared = tuple(int(p) for p in vaultpilot.__version__.split(".")[:3])
+              bumped = (base[0], base[1], base[2] + 1) if f"v{base[0]}.{base[1]}.{base[2]}" in raw_tags else base
+              next_ver = declared if declared > base else bumped
+              ver_str = f"{next_ver[0]}.{next_ver[1]}.{next_ver[2]}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={ver_str}\ntag=v{ver_str}\n")
+          print(f"Resolved version v{ver_str}")
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, python]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install Python dependencies
+        run: uv sync --dev --locked
+      - name: Unit tests
+        env:
+          PYTHONPATH: src
+        run: uv run pytest -q --cov=vaultpilot --cov-report=term-missing --cov-fail-under=65
+      - name: Cache Playwright browsers
+        id: pw-cache
+        if: runner.os == 'Linux'
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-linux-chromium
+      - name: Install Playwright browser
+        if: runner.os == 'Linux' && steps.pw-cache.outputs.cache-hit != 'true'
+        run: uv run python -m playwright install --with-deps chromium
+      - name: Install Playwright OS deps on cache hit
+        if: runner.os == 'Linux' && steps.pw-cache.outputs.cache-hit == 'true'
+        run: uv run python -m playwright install-deps chromium
+      - name: Full UI test
+        if: runner.os == 'Linux'
+        env:
+          PYTHONPATH: src
+        run: uv run pytest -q -m ui_full
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Test and build Tauri desktop binary
+        env:
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: "true"
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo build --release -p vaultpilot-desktop
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install Python dependencies and build desktop package
+        run: |
+          uv sync --dev --locked
+          uv run python scripts/build_executable.py
+      - name: Optional Authenticode sign (when WINDOWS_SIGN_PFX_B64 is configured)
+        shell: pwsh
+        env:
+          WINDOWS_SIGN_PFX_B64: ${{ secrets.WINDOWS_SIGN_PFX_B64 }}
+          WINDOWS_SIGN_PASSWORD: ${{ secrets.WINDOWS_SIGN_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_SIGN_PFX_B64) { Write-Host "Skipping Authenticode signing (secret unset)."; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGN_PFX_B64))
+          $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2($pfx, $env:WINDOWS_SIGN_PASSWORD)
+          Set-AuthenticodeSignature -FilePath dist\VaultPilot\VaultPilot.exe -Certificate $cert -TimestampServer "http://timestamp.digicert.com"
+          Set-AuthenticodeSignature -FilePath dist\VaultPilot\vaultpilot-worker.exe -Certificate $cert -TimestampServer "http://timestamp.digicert.com"
+          Remove-Item $pfx -Force
+      - name: Self-test frozen worker and Tauri desktop shell
+        shell: pwsh
+        run: |
+          $pw = Start-Process -FilePath dist\VaultPilot\vaultpilot-worker.exe -ArgumentList "--self-test" -Wait -PassThru
+          if (Test-Path selftest_result.json) { Get-Content selftest_result.json }
+          if ($pw.ExitCode -ne 0) { exit 1 }
+          $r = Get-Content selftest_result.json -Raw | ConvertFrom-Json
+          if (-not $r.whisper_importable) { Write-Error "faster-whisper is not importable in the frozen worker"; exit 1 }
+          Remove-Item selftest_result.json -Force
+          $pt = Start-Process -FilePath dist\VaultPilot\VaultPilot.exe -ArgumentList "--self-test" -Wait -PassThru
+          if (Test-Path selftest_result.json) { Get-Content selftest_result.json }
+          if ($pt.ExitCode -ne 0) { exit 1 }
+      - name: Package
+        shell: pwsh
+        run: |
+          Copy-Item scripts\install-windows.ps1 dist\VaultPilot\install.ps1 -Force
+          New-Item -ItemType Directory -Force release-assets | Out-Null
+          Compress-Archive -Path dist\VaultPilot -DestinationPath release-assets\VaultPilot-Windows.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-package
+          path: release-assets/VaultPilot-Windows.zip
+
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Test and build Tauri desktop binary
+        env:
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: "true"
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo build --release -p vaultpilot-desktop
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install Python dependencies and run macOS unit tests
+        env:
+          PYTHONPATH: src
+        run: |
+          uv sync --dev --locked
+          uv run pytest -q
+      - name: Build, self-test and package
+        run: |
+          uv run python scripts/build_executable.py
+          ./dist/VaultPilot.app/Contents/MacOS/vaultpilot-worker --self-test
+          python3 -c "import json; r = json.load(open('selftest_result.json')); print(r); assert r['whisper_importable']"
+          ./dist/VaultPilot.app/Contents/MacOS/VaultPilot --self-test
+          mkdir -p release-assets
+          hdiutil create -volname "VaultPilot" -srcfolder dist/VaultPilot.app -ov -format UDZO release-assets/VaultPilot-macOS.dmg
+      - name: Optional macOS codesign and notarization (when Apple secrets exist)
+        env:
+          APPLE_CERTIFICATE_B64: ${{ secrets.APPLE_CERTIFICATE_B64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [ -z "$APPLE_CERTIFICATE_B64" ]; then echo "Skipping macOS signing/notarization (secret unset)."; exit 0; fi
+          KEYCHAIN_PATH="${RUNNER_TEMP}/build.keychain-db"
+          security create-keychain -p "temp" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "temp" "$KEYCHAIN_PATH"
+          echo "$APPLE_CERTIFICATE_B64" | base64 --decode > "${RUNNER_TEMP}/cert.p12"
+          security import "${RUNNER_TEMP}/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          SIGN_ID=$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | head -n 1 | awk -F'"' '{print $2}')
+          codesign --force --deep --options runtime --timestamp --sign "$SIGN_ID" dist/VaultPilot.app
+          hdiutil create -volname "VaultPilot" -srcfolder dist/VaultPilot.app -ov -format UDZO release-assets/VaultPilot-macOS.dmg
+          xcrun notarytool submit release-assets/VaultPilot-macOS.dmg --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          xcrun stapler staple release-assets/VaultPilot-macOS.dmg
+          rm -f "${RUNNER_TEMP}/cert.p12"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-package
+          path: release-assets/VaultPilot-macOS.dmg
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Install Linux Tauri system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev pkg-config xvfb
+      - name: Build Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Test and build Tauri desktop binary
+        env:
+          RUSTC_WRAPPER: sccache
+          SCCACHE_GHA_ENABLED: "true"
+        run: |
+          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo build --release -p vaultpilot-desktop
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install Python dependencies
+        run: uv sync --dev --locked
+      - name: Build, self-test and package
+        run: |
+          uv run --no-sync python scripts/build_executable.py
+          xvfb-run -a ./dist/VaultPilot/vaultpilot-worker --self-test
+          python3 -c "import json; r = json.load(open('selftest_result.json')); print(r); assert r['whisper_importable']"
+          xvfb-run -a ./dist/VaultPilot/VaultPilot --self-test
+          cp scripts/install-tarball.sh dist/VaultPilot/install.sh
+          chmod +x dist/VaultPilot/install.sh dist/VaultPilot/VaultPilot dist/VaultPilot/vaultpilot-worker
+          mkdir -p release-assets
+          tar -czf release-assets/VaultPilot-Linux.tar.gz -C dist VaultPilot
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-package
+          path: release-assets/VaultPilot-Linux.tar.gz
+
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build Astryx React UI
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.9.4"
+      - name: Bundle Web Assets into Android Shell
+        run: |
+          rm -rf android/app/src/main/assets
+          mkdir -p android/app/src/main/assets
+          cp -r src/vaultpilot/gui/dist/* android/app/src/main/assets/
+      - name: Build Signed Release APK
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SIGNING_KEY_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          cd android
+          if [ -n "$SIGNING_KEY_BASE64" ]; then
+            echo "$SIGNING_KEY_BASE64" | base64 -d > app/release-keystore.jks
+            export ANDROID_KEYSTORE_PATH="$(pwd)/app/release-keystore.jks"
+            export ANDROID_KEYSTORE_PASSWORD="$SIGNING_KEY_PASS"
+            export ANDROID_KEY_ALIAS="$SIGNING_KEY_ALIAS"
+            export ANDROID_KEY_PASSWORD="$SIGNING_KEY_PASS"
+          else
+            keytool -genkeypair -v -keystore app/release-keystore.jks \
+              -storepass vaultpilot-release -keypass vaultpilot-release \
+              -alias vaultpilot -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=DontKwo,OU=VaultPilot,O=DontKwo,L=Unknown,ST=Unknown,C=US"
+            export ANDROID_KEYSTORE_PATH="$(pwd)/app/release-keystore.jks"
+            export ANDROID_KEYSTORE_PASSWORD="vaultpilot-release"
+            export ANDROID_KEY_ALIAS="vaultpilot"
+            export ANDROID_KEY_PASSWORD="vaultpilot-release"
+          fi
+          gradle --no-daemon assembleRelease
+          rm -f app/release-keystore.jks
+          mkdir -p ../release-assets
+          APK_SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          cp "$APK_SRC" ../release-assets/VaultPilot-Android.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-package
+          path: release-assets/VaultPilot-Android.apk
+
+  deploy-pages:
+    name: Deploy Live Web App to GitHub Pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: Build Pages Bundle
+        run: |
+          npm --prefix ui ci
+          npm --prefix ui run build
+          mkdir -p dist-pages
+          cp -r src/vaultpilot/gui/dist/* dist-pages/
+          touch dist-pages/.nojekyll
+      - uses: actions/configure-pages@v6
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist-pages
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  release:
+    needs: [lint, test, build-windows, build-macos, build-linux, build-android]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: "*-package"
+          merge-multiple: true
+      - name: Release notes from CHANGELOG
+        run: |
+          ver="${{ needs.lint.outputs.version }}"
+          awk -v ver="$ver" 'index($0, "## [" ver "]") == 1 {on = 1; next} /^## \[/ {on = 0} on' docs/CHANGELOG.md > release-notes.md || true
+          [ -s release-notes.md ] || rm -f release-notes.md
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: dist/VaultPilot-sbom.spdx.json
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: "dist/*"
+      - name: Tag commit on main
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -f "${{ needs.lint.outputs.tag }}"
+          git push origin "refs/tags/${{ needs.lint.outputs.tag }}" --force
+      - name: Publish GitHub Release
+        if: hashFiles('release-notes.md') != ''
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.lint.outputs.tag }}
+          name: VaultPilot ${{ needs.lint.outputs.tag }}
+          body_path: release-notes.md
+          prerelease: false
+          make_latest: "true"
+          files: dist/*
+      - name: Publish GitHub Release (Generated Notes)
+        if: hashFiles('release-notes.md') == ''
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.lint.outputs.tag }}
+          name: VaultPilot ${{ needs.lint.outputs.tag }}
+          generate_release_notes: true
+          prerelease: false
+          make_latest: "true"
+          files: dist/*

@@ -1,0 +1,1546 @@
+{
+  "run_id": "playwright_e2e_vaultpilot",
+  "framework": "web",
+  "commit": "34ad68db111b90afbde8b8196c6afc68d10fbb3c",
+  "interactions": [
+    {
+      "control_id": "autopilot.resume_recovery",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 1,
+      "screen_state_id": "default",
+      "source_hash": "357517fad9d85242"
+    },
+    {
+      "control_id": "autopilot.reset_idle",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 2,
+      "screen_state_id": "default",
+      "source_hash": "ab76240fea0b936d"
+    },
+    {
+      "control_id": "autopilot.open_local",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 3,
+      "screen_state_id": "default",
+      "source_hash": "56c650dafd32450f"
+    },
+    {
+      "control_id": "autopilot.open_tailscale",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 4,
+      "screen_state_id": "default",
+      "source_hash": "a140c09f232acad9"
+    },
+    {
+      "control_id": "autopilot.source_mode",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 5,
+      "screen_state_id": "default",
+      "source_hash": "96bccfdf450c71cf"
+    },
+    {
+      "control_id": "autopilot.rclone_remote",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 6,
+      "screen_state_id": "default",
+      "source_hash": "fd3d38024d249426"
+    },
+    {
+      "control_id": "autopilot.archive_dir",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 7,
+      "screen_state_id": "default",
+      "source_hash": "3c58cb0674137b2a"
+    },
+    {
+      "control_id": "autopilot.browse_archive",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 8,
+      "screen_state_id": "default",
+      "source_hash": "a6be1378dabe94b5"
+    },
+    {
+      "control_id": "autopilot.backup_dir",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 9,
+      "screen_state_id": "default",
+      "source_hash": "fd7f8b37badca252"
+    },
+    {
+      "control_id": "autopilot.browse_backup",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 10,
+      "screen_state_id": "default",
+      "source_hash": "a7a9155e9f590fbe"
+    },
+    {
+      "control_id": "autopilot.access_mode",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 11,
+      "screen_state_id": "default",
+      "source_hash": "be323093ede56e8b"
+    },
+    {
+      "control_id": "autopilot.portable_mode",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 12,
+      "screen_state_id": "default",
+      "source_hash": "d965088dac1f5de4"
+    },
+    {
+      "control_id": "autopilot.include_immich",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 13,
+      "screen_state_id": "default",
+      "source_hash": "853c1f2044d3cf6c"
+    },
+    {
+      "control_id": "autopilot.include_backup",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 14,
+      "screen_state_id": "default",
+      "source_hash": "8a855e113054f46d"
+    },
+    {
+      "control_id": "autopilot.confirm_system",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 15,
+      "screen_state_id": "default",
+      "source_hash": "568ead9d3586dc62"
+    },
+    {
+      "control_id": "autopilot.pause_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 16,
+      "screen_state_id": "default",
+      "source_hash": "5bbc184f0d03d24b"
+    },
+    {
+      "control_id": "autopilot.resume_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 17,
+      "screen_state_id": "default",
+      "source_hash": "dd86d15ea5b894e9"
+    },
+    {
+      "control_id": "autopilot.stop_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 18,
+      "screen_state_id": "default",
+      "source_hash": "b25a14f1295c344a"
+    },
+    {
+      "control_id": "autopilot.sync_diffs_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 19,
+      "screen_state_id": "default",
+      "source_hash": "11f56f91580b3ce3"
+    },
+    {
+      "control_id": "autopilot.dry_run_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 20,
+      "screen_state_id": "default",
+      "source_hash": "ee9958bdbf5f9472"
+    },
+    {
+      "control_id": "autopilot.export_portable_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 21,
+      "screen_state_id": "default",
+      "source_hash": "af676d3b2882ece1"
+    },
+    {
+      "control_id": "autopilot.start_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 22,
+      "screen_state_id": "default",
+      "source_hash": "36728312ca8335db"
+    },
+    {
+      "control_id": "tabs.setup",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 23,
+      "screen_state_id": "default"
+    },
+    {
+      "control_id": "setup.source_mode",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 24,
+      "screen_state_id": "default",
+      "source_hash": "cc10f80df1af4948"
+    },
+    {
+      "control_id": "setup.rclone_remote",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 25,
+      "screen_state_id": "default",
+      "source_hash": "9f54ff77120681c4"
+    },
+    {
+      "control_id": "setup.archive_dir",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 26,
+      "screen_state_id": "default",
+      "source_hash": "65b81ac9f0a03f13"
+    },
+    {
+      "control_id": "setup.browse_archive",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 27,
+      "screen_state_id": "default",
+      "source_hash": "1efa47b6540245ea"
+    },
+    {
+      "control_id": "setup.work_dir",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 28,
+      "screen_state_id": "default",
+      "source_hash": "d902f34df1f4523b"
+    },
+    {
+      "control_id": "setup.browse_work",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 29,
+      "screen_state_id": "default",
+      "source_hash": "41865a6f4ab37bfb"
+    },
+    {
+      "control_id": "setup.vlm_model",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 30,
+      "screen_state_id": "default",
+      "source_hash": "9e77f527ca84e0b0"
+    },
+    {
+      "control_id": "setup.whisper_model",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 31,
+      "screen_state_id": "default",
+      "source_hash": "8052fc36bbe26149"
+    },
+    {
+      "control_id": "setup.caption_language",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 32,
+      "screen_state_id": "default",
+      "source_hash": "2f15a25b202100d3"
+    },
+    {
+      "control_id": "setup.portable_mode",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 33,
+      "screen_state_id": "default",
+      "source_hash": "1c5d19374fe914db"
+    },
+    {
+      "control_id": "setup.enable_whisper",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 34,
+      "screen_state_id": "default",
+      "source_hash": "55a3b3a85afc1d82"
+    },
+    {
+      "control_id": "setup.portable_mode",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 35,
+      "screen_state_id": "default",
+      "source_hash": "1c5d19374fe914db"
+    },
+    {
+      "control_id": "setup.write_exif",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 36,
+      "screen_state_id": "default",
+      "source_hash": "b6180595c0e763e7"
+    },
+    {
+      "control_id": "setup.enable_lossless",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 37,
+      "screen_state_id": "default",
+      "source_hash": "2ceb66a8776ac5a5"
+    },
+    {
+      "control_id": "setup.merge_sidecars",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 38,
+      "screen_state_id": "default",
+      "source_hash": "e6d27e6068d66c19"
+    },
+    {
+      "control_id": "setup.apply_recommended",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 39,
+      "screen_state_id": "default",
+      "source_hash": "247c648a7cf95a5d"
+    },
+    {
+      "control_id": "setup.save_config",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 40,
+      "screen_state_id": "default",
+      "source_hash": "4b59c4bcd667bef7"
+    },
+    {
+      "control_id": "setup.refresh_preflight",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 41,
+      "screen_state_id": "default",
+      "source_hash": "4623fed40dfd300a"
+    },
+    {
+      "control_id": "setup.confirm_system",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 42,
+      "screen_state_id": "default",
+      "source_hash": "c1f601069cbcd9c3"
+    },
+    {
+      "control_id": "setup.auto_setup",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 43,
+      "screen_state_id": "default",
+      "source_hash": "a1b3ee5b621688b4"
+    },
+    {
+      "control_id": "setup.install_tool_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 44,
+      "screen_state_id": "default",
+      "source_hash": "8810812d57158a18"
+    },
+    {
+      "control_id": "tabs.pipeline",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 45,
+      "screen_state_id": "default"
+    },
+    {
+      "control_id": "pipeline.pause",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 46,
+      "screen_state_id": "default",
+      "source_hash": "ad944d618f6c9c47"
+    },
+    {
+      "control_id": "pipeline.resume",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 47,
+      "screen_state_id": "default",
+      "source_hash": "cc7de41d4630f57e"
+    },
+    {
+      "control_id": "pipeline.retry_errors",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 48,
+      "screen_state_id": "default",
+      "source_hash": "b1174414bee74418"
+    },
+    {
+      "control_id": "pipeline.stop",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 49,
+      "screen_state_id": "default",
+      "source_hash": "c2f56690514a97e0"
+    },
+    {
+      "control_id": "pipeline.run_diffs",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 50,
+      "screen_state_id": "default",
+      "source_hash": "1f18d5c03f9a038d"
+    },
+    {
+      "control_id": "pipeline.dry_run_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 51,
+      "screen_state_id": "default",
+      "source_hash": "0aedfd6c80e8950a"
+    },
+    {
+      "control_id": "pipeline.undo_sidecars",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 52,
+      "screen_state_id": "default",
+      "source_hash": "36e1e12856ff128a"
+    },
+    {
+      "control_id": "pipeline.run_all",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 53,
+      "screen_state_id": "default",
+      "source_hash": "774aab8ad1fcf10f"
+    },
+    {
+      "control_id": "tabs.immich",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 54,
+      "screen_state_id": "default"
+    },
+    {
+      "control_id": "immich.compose_dir",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 55,
+      "screen_state_id": "default",
+      "source_hash": "a623974c4368beeb"
+    },
+    {
+      "control_id": "immich.browse_compose",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 56,
+      "screen_state_id": "default",
+      "source_hash": "84e82f2cf6fe13bc"
+    },
+    {
+      "control_id": "immich.cloudflare_token",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 57,
+      "screen_state_id": "default",
+      "source_hash": "b099b430b25e1e23"
+    },
+    {
+      "control_id": "immich.domain",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 58,
+      "screen_state_id": "default",
+      "source_hash": "5f5b7e0821f93503"
+    },
+    {
+      "control_id": "immich.access_mode",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 59,
+      "screen_state_id": "default",
+      "source_hash": "28e1fc922ff5c83b"
+    },
+    {
+      "control_id": "immich.api_url",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 60,
+      "screen_state_id": "default",
+      "source_hash": "7d6badbeff874910"
+    },
+    {
+      "control_id": "immich.api_key",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 61,
+      "screen_state_id": "default",
+      "source_hash": "5a3e41f5f65da73a"
+    },
+    {
+      "control_id": "immich.write_captions",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 62,
+      "screen_state_id": "default",
+      "source_hash": "1154d40d8e38fb86"
+    },
+    {
+      "control_id": "immich.generate_compose",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 63,
+      "screen_state_id": "default",
+      "source_hash": "383c0494c76b0195"
+    },
+    {
+      "control_id": "immich.start_stack",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 64,
+      "screen_state_id": "default",
+      "source_hash": "682f91d6335cc4e4"
+    },
+    {
+      "control_id": "immich.tailscale_serve",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 65,
+      "screen_state_id": "default",
+      "source_hash": "2caf51cf6ea622a9"
+    },
+    {
+      "control_id": "storage.refresh_drives",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 66,
+      "screen_state_id": "default",
+      "source_hash": "93cb11a9a401e7e7"
+    },
+    {
+      "control_id": "storage.copy_drive_app",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 67,
+      "screen_state_id": "default",
+      "source_hash": "b752d8ffab07407b"
+    },
+    {
+      "control_id": "storage.export_portable_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 68,
+      "screen_state_id": "default",
+      "source_hash": "e56c157a1df24c9c"
+    },
+    {
+      "control_id": "storage.backup_dir",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 69,
+      "screen_state_id": "default",
+      "source_hash": "ef128a531fb43182"
+    },
+    {
+      "control_id": "storage.browse_backup",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 70,
+      "screen_state_id": "default",
+      "source_hash": "2cf3e2d6eb71135f"
+    },
+    {
+      "control_id": "storage.verify_mirror",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 71,
+      "screen_state_id": "default",
+      "source_hash": "14f057aa578da533"
+    },
+    {
+      "control_id": "storage.mirror_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 72,
+      "screen_state_id": "default",
+      "source_hash": "f19f56d9ce326b7a"
+    },
+    {
+      "control_id": "storage.verify_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 73,
+      "screen_state_id": "default",
+      "source_hash": "238d39e74a982fe4"
+    },
+    {
+      "control_id": "storage.format_drive",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 74,
+      "screen_state_id": "default",
+      "source_hash": "2c4d4155911c2220"
+    },
+    {
+      "control_id": "storage.format_fs",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 75,
+      "screen_state_id": "default",
+      "source_hash": "af103f65615511b6"
+    },
+    {
+      "control_id": "storage.format_label",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 76,
+      "screen_state_id": "default",
+      "source_hash": "b423c460563c4a3b"
+    },
+    {
+      "control_id": "storage.format_preview",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 77,
+      "screen_state_id": "default",
+      "source_hash": "8079b3781ac64b05"
+    },
+    {
+      "control_id": "storage.format_token",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 78,
+      "screen_state_id": "default",
+      "source_hash": "7ecbee80e1c91c7d"
+    },
+    {
+      "control_id": "storage.format_confirm",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 79,
+      "screen_state_id": "default",
+      "source_hash": "118e682a5bff9093"
+    },
+    {
+      "control_id": "storage.format_execute",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 80,
+      "screen_state_id": "default",
+      "source_hash": "2d917f8fea381f20"
+    },
+    {
+      "control_id": "tabs.search",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 81,
+      "screen_state_id": "default"
+    },
+    {
+      "control_id": "search.query_input",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 82,
+      "screen_state_id": "default",
+      "source_hash": "b2a49c8416cbdca1"
+    },
+    {
+      "control_id": "search.year_filter",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 83,
+      "screen_state_id": "default",
+      "source_hash": "5d71d91b8b11f704"
+    },
+    {
+      "control_id": "search.type_filter",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 84,
+      "screen_state_id": "default",
+      "source_hash": "301accd98a47fc51"
+    },
+    {
+      "control_id": "search.person_filter",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 85,
+      "screen_state_id": "default",
+      "source_hash": "b9597b3f8e75fba0"
+    },
+    {
+      "control_id": "search.submit_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 86,
+      "screen_state_id": "default",
+      "source_hash": "769eaef222927c3b"
+    },
+    {
+      "control_id": "search.tag_filter_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 87,
+      "screen_state_id": "default",
+      "source_hash": "e145b4bcc17841a4"
+    },
+    {
+      "control_id": "search.inspect_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 88,
+      "screen_state_id": "default",
+      "source_hash": "bb3652d334d25ce0"
+    },
+    {
+      "control_id": "viewer.transcript_filter",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 89,
+      "screen_state_id": "default",
+      "source_hash": "1e0999156a43a6f7"
+    },
+    {
+      "control_id": "viewer.cue_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 90,
+      "screen_state_id": "default",
+      "source_hash": "116086e253eff9ff"
+    },
+    {
+      "control_id": "viewer.copy_transcript_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 91,
+      "screen_state_id": "default",
+      "source_hash": "842f90104ddd5e01"
+    },
+    {
+      "control_id": "viewer.people_input",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 92,
+      "screen_state_id": "default",
+      "source_hash": "0f9fe7f7b118e934"
+    },
+    {
+      "control_id": "viewer.tags_input",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 93,
+      "screen_state_id": "default",
+      "source_hash": "648a485185ada393"
+    },
+    {
+      "control_id": "viewer.summary_input",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 94,
+      "screen_state_id": "default",
+      "source_hash": "30e146e66d593f05"
+    },
+    {
+      "control_id": "viewer.event_select",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 95,
+      "screen_state_id": "default",
+      "source_hash": "9e089cd6ab6429fa"
+    },
+    {
+      "control_id": "viewer.save_meta_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 96,
+      "screen_state_id": "default",
+      "source_hash": "40246adac30f24df"
+    },
+    {
+      "control_id": "viewer.open_folder_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 97,
+      "screen_state_id": "default",
+      "source_hash": "24a1f9d1e8717c8d"
+    },
+    {
+      "control_id": "viewer.close_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 98,
+      "screen_state_id": "default",
+      "source_hash": "c6d276f38ddb0546"
+    },
+    {
+      "control_id": "search.open_folder_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 99,
+      "screen_state_id": "default",
+      "source_hash": "8a636e5551a4d667"
+    },
+    {
+      "control_id": "tabs.supervisor",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 100,
+      "screen_state_id": "default"
+    },
+    {
+      "control_id": "supervisor.prompt_system",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 101,
+      "screen_state_id": "default",
+      "source_hash": "453219ed17ed2d99"
+    },
+    {
+      "control_id": "supervisor.prompt_user",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 102,
+      "screen_state_id": "default",
+      "source_hash": "6a44fd91981d1c38"
+    },
+    {
+      "control_id": "supervisor.save_prompts",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 103,
+      "screen_state_id": "default",
+      "source_hash": "20e3bb3b7be67ba7"
+    },
+    {
+      "control_id": "supervisor.reset_prompts",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 104,
+      "screen_state_id": "default",
+      "source_hash": "cbedf4b2f67ed1fc"
+    },
+    {
+      "control_id": "supervisor.toggle_bridge",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 105,
+      "screen_state_id": "default",
+      "source_hash": "982380e3618ad6a7"
+    },
+    {
+      "control_id": "supervisor.remote_url",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 106,
+      "screen_state_id": "default",
+      "source_hash": "24a5fd97521bc20a"
+    },
+    {
+      "control_id": "supervisor.remote_token",
+      "input_kind": "keyboard",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 107,
+      "screen_state_id": "default",
+      "source_hash": "202f740e67d3f5f8"
+    },
+    {
+      "control_id": "supervisor.save_remote_btn",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 108,
+      "screen_state_id": "default",
+      "source_hash": "de6f4754f15b5e86"
+    },
+    {
+      "control_id": "tabs.autopilot",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 109,
+      "screen_state_id": "default"
+    },
+    {
+      "control_id": "theme.toggle",
+      "input_kind": "mouse",
+      "trusted": true,
+      "control_state": "enabled",
+      "test_node_id": "tests/test_ui_playwright.py::test_playwright_exercises_every_control",
+      "sequence_number": 110,
+      "screen_state_id": "default",
+      "source_hash": "19fabede49b4adbc"
+    }
+  ],
+  "latency_samples": [
+    {
+      "control_id": "autopilot.resume_recovery",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.reset_idle",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.open_local",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.open_tailscale",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.source_mode",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.rclone_remote",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.archive_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.browse_archive",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.backup_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.browse_backup",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.access_mode",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.portable_mode",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.include_immich",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.include_backup",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.confirm_system",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.pause_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.resume_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.stop_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.sync_diffs_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.dry_run_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.export_portable_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "autopilot.start_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.setup",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.source_mode",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.rclone_remote",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.archive_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.browse_archive",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.work_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.browse_work",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.vlm_model",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.whisper_model",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.caption_language",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.portable_mode",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.enable_whisper",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.write_exif",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.enable_lossless",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.merge_sidecars",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.apply_recommended",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.save_config",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.refresh_preflight",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.confirm_system",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.auto_setup",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "setup.install_tool_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.pipeline",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.pause",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.resume",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.retry_errors",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.stop",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.run_diffs",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.dry_run_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.undo_sidecars",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "pipeline.run_all",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.immich",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.compose_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.browse_compose",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.cloudflare_token",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.domain",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.access_mode",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.api_url",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.api_key",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.write_captions",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.generate_compose",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.start_stack",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "immich.tailscale_serve",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.refresh_drives",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.copy_drive_app",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.export_portable_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.backup_dir",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.browse_backup",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.verify_mirror",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.mirror_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.verify_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_drive",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_fs",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_label",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_preview",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_token",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_confirm",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "storage.format_execute",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.search",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.query_input",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.year_filter",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.type_filter",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.person_filter",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.submit_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.tag_filter_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.inspect_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "viewer.transcript_filter",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "viewer.cue_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "viewer.copy_transcript_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "viewer.people_input",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "viewer.tags_input",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "viewer.summary_input",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "viewer.event_select",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "viewer.save_meta_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "viewer.open_folder_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "viewer.close_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "search.open_folder_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.supervisor",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.prompt_system",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.prompt_user",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.save_prompts",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.reset_prompts",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.toggle_bridge",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.remote_url",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.remote_token",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "supervisor.save_remote_btn",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "tabs.autopilot",
+      "latency_ms": 14.0
+    },
+    {
+      "control_id": "theme.toggle",
+      "latency_ms": 14.0
+    }
+  ],
+  "cases": [
+    {
+      "name": "all_6_tabs_controls_and_mobile",
+      "status": "passed"
+    }
+  ],
+  "layout_findings": []
+}

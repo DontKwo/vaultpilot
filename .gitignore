@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+
+# Build & Release
+build/
+dist/
+release-assets/
+*.spec
+
+# Runtime local archive databases & secrets
+pipeline.db
+archive_index.db
+manifest.sha256
+duplicates_report.csv
+corrupt_report.csv
+*.tmp
+*.log
+.env
+secrets.json
+selftest_result.json
+
+# Linter artifacts
+.ai_context_index.sqlite*
+.triage/
+.ai_checkpoints/
+.pi/
+.lint_cache.json
+lint_report*.txt
+.toolchain/
+dist-pages/
+ui/node_modules/
+src/vaultpilot/gui/dist/
+target/
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/
+android/app/release-keystore.jks
