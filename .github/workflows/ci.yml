@@ -173,7 +173,7 @@ jobs:
           npm --prefix ui run build
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Test and build Tauri desktop binary
         env:
           RUSTC_WRAPPER: sccache
@@ -241,7 +241,7 @@ jobs:
           npm --prefix ui run build
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Test and build Tauri desktop binary
         env:
           RUSTC_WRAPPER: sccache
@@ -313,7 +313,7 @@ jobs:
           npm --prefix ui run build
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Test and build Tauri desktop binary
         env:
           RUSTC_WRAPPER: sccache
